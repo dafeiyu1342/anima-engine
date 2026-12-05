@@ -1,0 +1,92 @@
+# Anima Engine · 伴侣引擎
+
+版本 <!--v-->0.2.0<!--/v-->（预发布）
+
+> **⚠️ 状态声明（请先读）**
+> 这个版本**只跑了测试，没有实际装机、没有在真实环境里运行过**：
+> - 没有装进真实的 DeepSeek Harness（DSH）里，面板没在真实浏览器里点开过；
+> - 没有接过真实的大模型 / 画图 / 搜索 API（相关路径只用假的 HTTP 响应测过）；
+> - 没有长时间连续运行过（没有跑过几天，快照、日志清理、审计链压缩都只在测试里的短时间尺度上验证）。
+>
+> 下面所有“已验证”都指**自动化测试通过**，不等于“在生产里好使”。安装说明（[docs/INSTALL.md](docs/INSTALL.md)）是照代码和宿主文档写的，**同样没有照着实际装过一遍**。
+> 许可：**仅供非商业用途**（见 [LICENSE](LICENSE)，它不是标准 MIT）。
+
+**English summary.** Anima is an experimental single-instance "companion brain" for DeepSeek Harness (DSH) hosts: an inner loop that wakes on its own, emotion + neurochemistry, a growing associative memory (regions, tunnels, consolidation, recall competition, reconsolidation), a self model, and governed long-term memory (write gates, review, hash-chained audit). It ships as an `engine/` (plain Node.js ≥ 22.13, no npm dependencies) and a `panel/` (a DSH sidebar bundle). **Pre-release: tests only, never installed or run on a real host.** Non-commercial use only. Many mechanisms are re-implementations of ideas from the MIT-licensed projects listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+---
+
+## 这是什么
+
+一个跑在 DSH 上的**单实例“大脑”引擎**：没人说话时它会自己醒来、有情绪起伏、会记、会忘、会睡觉整理记忆；所有窗口共享同一个“我”。仓库里两个包：
+
+| 目录 | 是什么 | 运行要求 |
+|---|---|---|
+| [`engine/`](engine/) | 引擎本体：纯 Node.js，**没有 npm 依赖**，存储用 `node:sqlite` | Node ≥ 22.13（声明值；**只在 v24.22.1 上跑过**） |
+| [`panel/`](panel/) | DSH 的侧边栏插件包：状态（实时）+ 设置，两个平级入口 | 一个能装 bundle 的 DSH |
+| [`docs/`](docs/) | 安装、发布流程、设计稿 | — |
+| `scripts/`、`tests/` | 版本一致性检查、敏感信息扫描、一键跑全部测试 | Node |
+
+## 引擎里有什么（都有自动化测试）
+
+- **内循环与舞台**：无聊/冲动驱动的自主醒来；多窗口共享一个注意力焦点，串行调度。
+- **情绪与神经化学**：13 维情绪（涨落、互压、封顶）；4 个递质 + 2 个激素，**受体适应**（长期偏高就耐受）；心境、压抑、反刍、混合感受。
+- **身体**：时钟、困意、脑力疲劳、注意力、睡眠债。
+- **记忆精神网**：8 个脑区（发育顺序、海马→皮层的巩固搬家、沉默旧份）、神经元与隧道、活跃度、久不用沉睡。
+- **突触标记与捕获**；**浮现**（字面 IDF + 联想 + 意思相近 + 情境 + 心境 + 清晰度 + 注意力、话到嘴边、去甲增益）；**竞争抑制与消退**；**提取即再巩固（改写窗口）**；睡眠回放 / 定型 / REM / 复述 / 重评。
+- **性格**由“在乎 / 习惯化 / 关切 / 感染 / 习惯清单”长出来（**故意没有性格轴**）；**自我模型**（能动感、利害、知不知道、“不对劲”信号）。
+- **欲望**（接多巴胺）、**因果学习**（防僵化五条）、**治理型记忆**（写闸分层、审批裁决、哈希链审计、遗忘四态、演化账本）。
+- **日志清理**：每类单独设保留天数；审计链**压缩而不是删除**（已签名的检查点，可验签）。
+- **崩溃恢复**：快照原子写、坏快照退到上一份、启动时恢复；`node engine/src/index.js` 可独立运行，收到 SIGTERM/SIGINT 存快照后退出。
+- 画图 / 搜索工具适配（没配 API 就静默降级）；API 密钥存凭据库，不进 `config.json`。
+
+## 验证了什么、没验证什么
+
+| 项目 | 状态 |
+|---|---|
+| 引擎单元 / 集成测试 | ✅ 通过（见下方数字） |
+| 引擎端到端（`engine/e2e-verify.mjs`） | ✅ 通过，但是**进程内**的，不是真部署 |
+| 面板测试 | ✅ 通过，但在**假浏览器 + 一个 React 替身**里跑（`panel/test/mini-react.mjs`），不是真浏览器、不是真 React |
+| 独立运行入口 | ✅ 子进程测试过（启动、SIGTERM 存快照退出、下次启动恢复） |
+| 在真实 DSH 里安装面板 | ❌ **没做** |
+| 真实 LLM / 画图 / 搜索 API | ❌ **没做**（只用假响应测过请求格式与降级） |
+| 长时间连续运行 | ❌ **没做** |
+| Node 22.13 ~ 23 | ❌ **没验证**（声明 ≥ 22.13，只在 24.22.1 上跑过；CI 配置里列了 22，但没在 Actions 上跑过） |
+| CI（`.github/workflows/ci.yml`） | ❌ **没在 GitHub Actions 上跑过** |
+
+发布时（0.2.0）的测试数字：**scripts 自测 7 项；engine 单元/集成 267 项；engine e2e 12/12 项；panel 9 个套件共 467 项检查**。`npm test` 会跑全部并打印当前数字。
+
+## 快速开始（只是跑测试）
+
+```bash
+node --version          # 需要 >= 22.13，推荐和测试时一致：24.x
+npm test                # 版本一致性 + 敏感信息扫描 + scripts/engine/e2e/panel 全部测试
+```
+
+装进 DSH 见 [docs/INSTALL.md](docs/INSTALL.md)（**未实测**）。
+
+## 已知缺口（如实）
+
+完整清单在 [`engine/docs/gap-analysis.md`](engine/docs/gap-analysis.md) 第八、九节。几条要紧的：
+
+- **没有接模型时，联想 / 意思相近 / 复述 / 重评只有“入口”**：浮现只有字面起点，复述用要旨，重评不会写新看法（原版这些由模型完成）。
+- 竞争里“对手”的判定只用内容相似度（没有原版的“贴合”机制）。
+- 情绪的来源仍是规则（正则），不是模型判断，所以“在乎”的聚合比原版粗。
+- 空壳复用、说话方式顺应、后果学习（learning）、预料自己等尚未实现。
+- 快照每分钟写整个精神网，记忆很多以后应改成增量。
+- 画图只适配 OpenAI 兼容协议；搜索的“免费降级”返回空结果，不是真的去搜。
+
+## 设计与来源
+
+- 设计稿：[`docs/design/DESIGN-v1.1.md`](docs/design/DESIGN-v1.1.md)（最初的设计基线；**实现已经走在它前面**，以 `gap-analysis.md` 的“已实现 / 未做”为准）。
+- 引擎文档：[`engine/docs/`](engine/docs/)；面板文档：[`panel/docs/DETAIL.md`](panel/docs/DETAIL.md)。
+- 很多机制是对 [虚穹枢](https://github.com/mooxy3/xuqiongshu)（源墨衍，MIT）的**逐段对照重写**，治理型记忆对齐 [灵枢](https://github.com/FuRongJun-1999/dsh-memory)（FuRongJun-1999，MIT），学习层借鉴 [Hindsight](https://github.com/vectorize-io/hindsight) 的思路。**完整署名与上游许可证原文在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，分发时必须保留。**
+
+## 更新与发布
+
+版本号以根 `package.json` 为唯一来源，`node scripts/bump-version.mjs <x.y.z>` 一次改全，`node scripts/check-version.mjs` 检查。流程见 [docs/RELEASING.md](docs/RELEASING.md)，变更记录见 [CHANGELOG.md](CHANGELOG.md)。
+
+## 许可
+
+仅供非商业用途，见 [LICENSE](LICENSE)；上游部分保留各自许可，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+*内容由 AI 辅助生成，已脱敏。*

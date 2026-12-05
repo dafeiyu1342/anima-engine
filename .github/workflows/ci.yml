@@ -1,0 +1,23 @@
+# CI 配置。注意：这份配置没有在 GitHub Actions 上实际跑过——
+# 第一次 push 后请先看它是不是真的绿，再决定要不要信它。
+name: ci
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 声明的最低版本是 22.13，但本地只在 24.x 上跑过；把 22 也列出来，让 CI 告诉我们声明是否属实。
+        node: ['22', '24']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: node scripts/check-version.mjs
+      - run: node scripts/check-sensitive.mjs
+      - run: node --test tests/*.test.mjs
+      - run: node scripts/run-all-tests.mjs

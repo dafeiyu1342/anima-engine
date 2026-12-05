@@ -1,0 +1,194 @@
+// src/self/self.test.js
+// 自我模型：能动感 / 利害（设定点）/ 知不知道（FOK）/ 统一的“我”/ 扣带回的“不对劲”/ 前额叶注意力。
+
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createSelf, AGENCY, NEED, KNOW, PLASTICITY, focusOf, FATIGUE } from './self.js'
+
+const HOUR = 3600e3
+const DAY = 24 * HOUR
+
+function rig(extra = {}) {
+  const clk = { t: 1000 * DAY }
+  const log = { surprise: [], conflicts: [], mood: [] }
+  const s = createSelf({
+    now: () => clk.t,
+    onSurprise: (a) => log.surprise.push(a),
+    onConflict: (c) => log.conflicts.push(c),
+    pullMood: (a) => log.mood.push(a),
+    ...extra,
+  })
+  return { clk, s, log }
+}
+
+test('能动感：没做过预期一半一半；做成了预期往上挪 rate×差；做不成往下挪', () => {
+  const { s } = rig()
+  assert.equal(s.expectAct('reach'), 0.5)
+  const r1 = s.noteAgency('paint', 1, { label: '画画' })
+  assert.equal(r1.exp, 0.5)
+  assert.ok(Math.abs(r1.error - 0.5) < 1e-9)
+  assert.ok(Math.abs(s.expectAct('paint') - (0.5 + AGENCY.rate * 0.5)) < 0.01, '两位小数取整')
+  for (let i = 0; i < 12; i++) s.noteAgency('paint', 1)
+  assert.ok(s.expectAct('paint') > 0.9, '做成过很多回：多半做得到')
+  for (let i = 0; i < 12; i++) s.noteAgency('swim', 0, { label: '游泳' })
+  assert.ok(s.expectAct('swim') < 0.1, '总没成：多半不由你')
+})
+
+test('能动感：实际和预期差得多（≥ surpriseAt）就是意外——一惊 + 扣带回发出“不对劲”', () => {
+  const { s, log } = rig()
+  for (let i = 0; i < 10; i++) s.noteAgency('paint', 1, { label: '画画' })
+  assert.equal(log.surprise.length, 1, '第一回就差了 0.5 → 意外一次；之后预期上来了就不意外')
+  log.surprise.length = 0
+  log.conflicts.length = 0
+  s.noteAgency('paint', 0, { label: '画画' })           // 以为做得到，结果没成
+  assert.equal(log.surprise.length, 1)
+  assert.ok(log.surprise[0] >= AGENCY.surpriseAt / 2 - 1e-9, '一惊的量 = 差 / 2')
+  assert.equal(log.conflicts.length, 1)
+  assert.match(log.conflicts[0].label, /不对劲：「画画」和预想的不一样/)
+  assert.match(s.agencyEvidence()[s.agencyEvidence().length - 1], /本以为「画画」做得到，结果没成/)
+})
+
+test('能动感：主动找对方说话，一小时内对方回了算成，没回算没成', () => {
+  const { clk, s } = rig()
+  s.reachOut()
+  s.resolvePending(false)
+  assert.equal(s.snapshot().pending, 1, '还没到一小时，再等等')
+  clk.t += AGENCY.replyHours * HOUR
+  s.resolvePending(false)
+  assert.equal(s.snapshot().pending, 0)
+  assert.ok(s.expectAct('reach') < 0.5, '没回：算没成')
+  s.reachOut()
+  s.resolvePending(true)
+  assert.ok(s.expectAct('reach') > 0.3, '回了：算成')
+  assert.equal(s.snapshot().agency[0].label, '主动找对方说话，对方回应')
+})
+
+test('利害：和人说话的量往满推；半衰期 12 小时；新奇感升了又回落（不会变老）', () => {
+  const { clk, s } = rig()
+  assert.equal(s.needLevels().contact, 0)
+  s.needContact()
+  const c1 = s.needLevels().contact
+  assert.ok(Math.abs(c1 - NEED.contactGain) < 0.005)
+  s.needContact()
+  assert.ok(s.needLevels().contact > c1)
+  const c2 = s.needLevels().contact
+  clk.t += NEED.contactHalfHours * HOUR
+  assert.ok(Math.abs(s.needLevels().contact - c2 / 2) < 0.01, '12 小时减半')
+
+  const { clk: k2, s: s2 } = rig()
+  for (let i = 0; i < 20; i++) s2.noteNovel()
+  assert.ok(Math.abs(s2.novelty() - PLASTICITY.noveltyMax) < 1e-9, '封顶 noveltyMax')
+  assert.equal(s2.needLevels().novelty, 1)
+  k2.t += PLASTICITY.noveltyHalfLifeHours * HOUR
+  assert.ok(Math.abs(s2.novelty() - PLASTICITY.noveltyMax / 2) < 0.005, '12 小时回落一半')
+})
+
+test('利害：被接住的程度往这次的反应挪（-1~1 映射到 0~1）', () => {
+  const { s } = rig()
+  assert.equal(s.needLevels().understood, null)
+  s.needUnderstood(1)
+  assert.equal(s.needLevels().understood, 1)
+  s.needUnderstood(-1)
+  assert.ok(Math.abs(s.needLevels().understood - (1 - NEED.understoodGain)) < 0.005)
+})
+
+test('利害：设定点是这个量过去几天的平均——头一回谈不上缺；之后冷清下来才察觉缺，难受、去争舞台', () => {
+  const { clk, s, log } = rig()
+  // 头一回：习惯的就是现在这样
+  for (let i = 0; i < 6; i++) s.needContact()
+  s.needsStep()
+  assert.equal(s.snapshot().needs.find((n) => n.key === 'contact').felt, false, '头一回不缺')
+  // 过得热闹：设定点慢慢跟上
+  for (let day = 0; day < 6; day++) {
+    for (let h = 0; h < 24; h++) {
+      clk.t += HOUR
+      if (h % 2 === 0) { s.needContact(); s.needContact() }
+      s.needsStep()
+    }
+  }
+  const busy = s.snapshot().needs.find((n) => n.key === 'contact')
+  assert.ok(busy.set > 0.3, `习惯了热闹：设定点 ${busy.set}`)
+  // 突然冷清：量按 12 小时半衰期掉，设定点还没来得及跟，偏离了
+  log.mood.length = 0
+  clk.t += 36 * HOUR
+  for (let i = 0; i < 6; i++) { clk.t += HOUR; s.needsStep() }
+  const lonely = s.snapshot().needs.find((n) => n.key === 'contact')
+  assert.ok(lonely.off < -NEED.feltAt, `偏离了：${lonely.off}`)
+  assert.equal(lonely.felt, true)
+  assert.equal(lonely.text, NEED.names.contact.low)
+  assert.ok(log.mood.length > 0 && log.mood.every((a) => a > 0), '偏离设定点：心境被往下拉')
+  const cands = s.needCandidates()
+  assert.ok(cands.some((c) => c.key === 'need:contact' && c.pull >= NEED.feltAt), '偏得够多，去争舞台')
+  assert.match(s.selfPrompt(), /和人说话比你习惯的少/)
+})
+
+test('知不知道：碰到一句话先凭线索熟不熟有个感觉；猜错了修正偏差，扣带回发“觉得知道却想不起来”', () => {
+  let score = 0.9
+  const { s, log } = rig({ seedScore: () => score })
+  const fok = s.feelingOfKnowing('炉子')
+  assert.equal(fok, 0.9)
+  const last = s.noteKnowing('炉子', fok, false)          // 以为知道，想不起来
+  assert.equal(last.got, 0)
+  assert.ok(s.snapshot().know.bias < 0, '猜错了：感觉往下修')
+  assert.ok(Math.abs(s.snapshot().know.bias - (-KNOW.rate * 0.9)) < 0.01)
+  assert.equal(log.conflicts.length, 1)
+  assert.match(log.conflicts[0].label, /觉得知道「炉子」，却想不起来/)
+  score = 0.2
+  const low = s.feelingOfKnowing('陌生的词')
+  s.noteKnowing('陌生的词', low, true)                   // 以为不知道，结果想起来了
+  assert.ok(s.snapshot().know.bias > -KNOW.rate * 0.9, '往回修一点')
+  assert.equal(log.conflicts.length, 1, '没觉得知道，不报不对劲')
+  const k = s.snapshot().know
+  assert.equal(k.n, 2)
+  assert.ok(k.right >= 0 && k.right <= k.n)
+})
+
+test('统一的“我”：能做到什么、缺什么、知不知道自己知道、它怎么看自己，放在同一段里', () => {
+  assert.match(rig().s.selfPrompt(), /对自己还没什么了解，日子过下去就知道了/, '什么经历都没有：就老实说还不了解')
+  const { s } = rig({ selves: () => [{ text: '我是个爱吃鱼的人', confidence: 0.8 }, { text: '我有点怕黑', confidence: 0.3 }] })
+  for (let i = 0; i < 4; i++) s.noteAgency('paint', 1, { label: '画画' })
+  for (let i = 0; i < 4; i++) s.noteAgency('swim', 0, { label: '游泳' })
+  for (let i = 0; i < 4; i++) s.noteKnowing('x', 0.9, true)
+  const p = s.selfPrompt()
+  assert.match(p, /^我：/)
+  assert.match(p, /做得到的：画画（4\/4）/)
+  assert.match(p, /不太由你的：游泳（0\/4）/)
+  assert.match(p, /觉得自己知道的时候，4\/4 回是对的/)
+  assert.match(p, /你觉得自己是：我是个爱吃鱼的人（挺确定）；我有点怕黑（不太确定）/)
+  assert.ok(!/对自己还没什么了解/.test(p))
+  assert.equal(s.snapshot().prompt, p, '各处读的是同一段“我”')
+})
+
+test('扣带回：不对劲不存内容，去争舞台；同一件事不重复堆；只留最近 8 条', () => {
+  const { s, log } = rig()
+  assert.equal(s.conflict('x', 0), null, '没有拉力就不发')
+  s.conflict('预料落空：他不会来', 0.7)
+  s.conflict('预料落空：他不会来', 0.9)
+  assert.equal(s.conflicts().length, 1, '同一件事只留最新的')
+  assert.equal(s.conflicts()[0].pull, 0.9)
+  for (let i = 0; i < 12; i++) s.conflict(`事${i}`, 0.5)
+  assert.equal(s.conflicts().length, 8)
+  assert.ok(log.conflicts.length >= 14)
+  assert.ok(s.conflict('越界', 5).pull <= 1, '拉力封顶 1')
+})
+
+test('前额叶注意力：醒得久、累了最先不灵——到一半困意开始掉，最差时只剩一半', () => {
+  assert.equal(focusOf(0), 1)
+  assert.equal(focusOf(FATIGUE.from), 1)
+  assert.ok(focusOf(1) < 1 && focusOf(1) > FATIGUE.focusFloor)
+  assert.equal(focusOf(FATIGUE.worst), FATIGUE.focusFloor)
+  assert.equal(focusOf(5), FATIGUE.focusFloor, '再累也只剩一半')
+})
+
+test('自我状态往返（崩溃恢复）', () => {
+  const { s } = rig()
+  for (let i = 0; i < 3; i++) s.noteAgency('paint', 1, { label: '画画' })
+  s.needContact()
+  s.noteKnowing('炉子', 0.9, false)
+  const saved = JSON.parse(JSON.stringify(s.state()))
+  const { s: t } = rig()
+  t.loadState(saved)
+  assert.equal(t.expectAct('paint'), s.expectAct('paint'))
+  assert.equal(t.snapshot().know.n, 1)
+  assert.equal(t.conflicts().length, s.conflicts().length)
+})

@@ -1,0 +1,14 @@
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="anima-panel-face" x1="18" y1="7" x2="18" y2="30.6" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7AC2FF"/>
+      <stop offset="1" stop-color="#4A65E8"/>
+    </linearGradient>
+  </defs>
+  <path d="M18 7C12.4772 7 8 11.4772 8 17C8 21.145 10.7547 24.6693 14.3346 26.1266C14.8154 26.2959 15 26.72 15 27.2V28.4C15 29.602 15.958 30.6 17.2 30.6H18.8C20.042 30.6 21 29.602 21 28.4V27.2C21 26.72 21.1846 26.2959 21.6654 26.1266C25.2453 24.6693 28 21.145 28 17C28 11.4772 23.5228 7 18 7Z" fill="url(#anima-panel-face)"/>
+  <path d="M12.5 18.5V21" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round"/>
+  <path d="M23.5 18.5V21" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round"/>
+  <path d="M14.5 24C15.6 25.2 17.3 25.8 18 25.8C18.7 25.8 20.4 25.2 21.5 24" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M30 23V29" stroke="#45D9E7" stroke-width="2" stroke-linecap="round"/>
+  <path d="M33.5 19.5V29" stroke="#45D9E7" stroke-width="2" stroke-linecap="round"/>
+</svg>

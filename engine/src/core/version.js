@@ -1,0 +1,72 @@
+// src/core/version.js
+// 版本化迁移框架（U3 铁律：版本化 + 迁移脚本链）
+//
+// 规则：
+//   1. 数据里存 schema 版本号（meta 表 SCHEMA_VERSION）
+//   2. 升级只走 migrate N→N+1，不跳级、不覆盖
+//   3. 每次迁移带 rollback 函数，可回滚
+//   4. 迁移前自动备份（U4），迁移后自检，失败回滚
+
+import { getMeta, setMeta } from './store.js'
+import { copyFileSync, mkdirSync, existsSync } from 'node:fs'
+import { join } from 'node:path'
+
+export const SCHEMA_VERSION = 1
+
+// 迁移注册表：{ from: { to, up(db), down(db) } }
+const migrations = []
+
+export function registerMigration(from, to, up, down) {
+  migrations.push({ from, to, up, down })
+}
+
+export function migrate(db, dataRoot, target = SCHEMA_VERSION) {
+  const current = Number(getMeta(db, 'SCHEMA_VERSION', '0')) || 0
+  if (current === target) {
+    return { migrated: false, from: current, to: current }
+  }
+  if (current > target) {
+    throw new Error(`数据版本 ${current} 高于代码支持 ${target}，请升级引擎而非降级`)
+  }
+
+  // 新库（current=0 且无迁移路径）：直接标记为当前版本，不需要 0→1 迁移
+  if (current === 0 && !migrations.some((m) => m.from === 0)) {
+    setMeta(db, 'SCHEMA_VERSION', String(target))
+    return { migrated: false, from: 0, to: target, fresh: true }
+  }
+
+  // U4：迁移前备份
+  backupDb(db, dataRoot, current)
+
+  // 逐步迁移，不跳级
+  let v = current
+  while (v < target) {
+    const m = migrations.find((x) => x.from === v)
+    if (!m) {
+      throw new Error(`缺少迁移路径 ${v} → ${v + 1}`)
+    }
+    db.exec('BEGIN')
+    try {
+      m.up(db)
+      setMeta(db, 'SCHEMA_VERSION', String(m.to))
+      db.exec('COMMIT')
+      v = m.to
+    } catch (e) {
+      db.exec('ROLLBACK')
+      throw new Error(`迁移 ${v} → ${m.to} 失败：${e.message}`)
+    }
+  }
+  return { migrated: true, from: current, to: v }
+}
+
+function backupDb(db, dataRoot, fromVersion) {
+  // U4：简单备份当前数据（sqlite 在线备份，这里用 VACUUM INTO）
+  const backupDir = join(dataRoot, 'backups')
+  mkdirSync(backupDir, { recursive: true })
+  const file = join(backupDir, `state-v${fromVersion}-${Date.now()}.db`)
+  try {
+    db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`)
+  } catch (e) {
+    console.error(`[version] 备份失败（迁移继续，但回滚依赖此备份）：${e.message}`)
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "name": "@local/anima-panel",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Visualization panel for the Anima engine: live status and settings, two sibling sidebar entries in DeepSeek Harness.",
+  "exports": {
+    ".": "./src/index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "src",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg"
+  ],
+  "scripts": {
+    "test": "node test/verify.mjs && node test/render.mjs && node test/interaction.mjs && node test/realtime.mjs && node test/live-client.mjs && node test/panel-v2.mjs && node test/panel-tools.mjs && node test/panel-retention.mjs && node test/engine-root.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    }
+  },
+  "license": "SEE LICENSE IN LICENSE"
+}

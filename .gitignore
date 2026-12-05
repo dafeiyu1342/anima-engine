@@ -1,0 +1,11 @@
+node_modules/
+*.db
+*.db-wal
+*.db-shm
+snapshots/
+*.tar.gz
+.DS_Store
+# 运行时数据目录（引擎默认写到 ~/.anima-engine，不在仓库里；万一指到仓库内也别提交）
+.anima-engine/
+# 私有的敏感词名单（scripts/check-sensitive.mjs 通过 SENSITIVE_DENYLIST 读取）——绝不提交
+.sensitive-denylist

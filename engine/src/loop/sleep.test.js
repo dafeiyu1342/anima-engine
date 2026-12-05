@@ -1,0 +1,82 @@
+// src/loop/sleep.test.js
+// S7 测试：睡眠整理（consolidate/reflect/retell）能跑通。
+
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { openStore } from '../core/store.js'
+import { createMemory } from '../memory/memory.js'
+import { createAudit } from '../governance/audit.js'
+import { createSleep } from './sleep.js'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+function fresh() {
+  const root = mkdtempSync(join(tmpdir(), 'anima-sleep-'))
+  const db = openStore(root)
+  const memory = createMemory(db)
+  const audit = createAudit(db, 's')
+  const sleep = createSleep({ memory, audit, config: { writeGate: 'warn' } })
+  return { root, db, memory, audit, sleep }
+}
+
+test('S7：免打扰时段判定（含跨午夜）', () => {
+  const { sleep } = fresh()
+  assert.equal(sleep.isQuiet(23), true, '23点应在免打扰')
+  assert.equal(sleep.isQuiet(1), true, '凌晨1点应在免打扰')
+  assert.equal(sleep.isQuiet(12), false, '中午12点不应免打扰')
+})
+
+test('S7：consolidate 把情景记忆归并成知识（过写闸+审计）', () => {
+  const { memory, audit, sleep } = fresh()
+  memory.add({ layer: 'contextual', content: '今天聊了镜像', tags: ['origin:user'] })
+  memory.add({ layer: 'contextual', content: '今天聊了服务器', tags: ['origin:user'] })
+  const r = sleep.consolidate()
+  assert.ok(r.merged > 0, '应归并了情景记忆')
+  assert.ok(r.groups.length > 0, '应产出知识节点')
+  assert.ok(memory.count({ layer: 'knowledge' }) >= 1, '知识层应多一条')
+  assert.ok(audit.verify().count > 0, '整理写入应走审计')
+})
+
+test('S7：consolidate 按来源分组，user 和 self 绝不合并', () => {
+  const { memory, sleep } = fresh()
+  memory.add({ layer: 'contextual', content: '用户说：我胃不好', tags: ['origin:user'] })
+  memory.add({ layer: 'contextual', content: '我想：他可能爱吃清淡', tags: ['origin:self'] })
+  const r = sleep.consolidate()
+  assert.equal(r.groups.length, 2, 'user 和 self 应分成两组，不合并')
+  // 知识层应有两条（一条用户说的、一条自己想的）
+  const knowledge = memory.list({ layer: 'knowledge' })
+  assert.equal(knowledge.length, 2, '应产出一条用户沉淀 + 一条自我沉淀')
+  // 各自带来源标记
+  const origins = knowledge.map((k) => (k.tags || []).filter((t) => t.startsWith('origin:')))
+  assert.ok(origins.some((o) => o.includes('origin:user')), '应有 origin:user 的产物')
+  assert.ok(origins.some((o) => o.includes('origin:self')), '应有 origin:self 的产物')
+})
+
+test('S7：reflect 反思写入 self 层（走写闸）', () => {
+  const { memory, audit, sleep } = fresh()
+  const r = sleep.reflect('我应该早点睡')
+  assert.ok(r.id, '反思应写入')
+  assert.equal(memory.count({ layer: 'self' }), 1)
+  assert.ok(audit.verify().ok)
+})
+
+test('S7：generalize 同类经历总结成常识（无模型=只留印象）', async () => {
+  const { memory, sleep } = fresh()
+  // 两条共享关键词"鱼"的碎片
+  memory.add({ layer: 'contextual', content: '我喜欢吃鱼', tags: ['jot', 'origin:user'] })
+  memory.add({ layer: 'contextual', content: '鱼汤很好喝', tags: ['jot', 'origin:user'] })
+  const r = await sleep.generalize()
+  assert.ok(r.generalized > 0, '同类经历应被泛化')
+  const knowledge = memory.list({ layer: 'knowledge' })
+  assert.ok(knowledge.some((k) => k.content.includes('经历过好几次')), '无模型时应留下"这类事经历过好几次"的印象')
+})
+
+test('S7：retell 标记已复述（无模型时只标记，不丢内容）', async () => {
+  const { memory, sleep } = fresh()
+  memory.add({ layer: 'contextual', content: '昨天很生气', tags: ['jot'] })
+  const r = await sleep.retell()
+  assert.ok(r.retold > 0, '应有记忆被复述')
+  const item = memory.list({ layer: 'contextual', limit: 1 })[0]
+  assert.ok((item.tags || []).includes('retold'), '应标记已复述')
+})

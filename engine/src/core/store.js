@@ -1,0 +1,65 @@
+// src/core/store.js
+// 数据存储层（U2 铁律：数据与代码分离）
+//
+// node:sqlite，WAL 模式，数据落在 <dataRoot>/state.db。
+// 代码升级永不碰这个文件；升级只替换 src/ 代码。
+
+import { DatabaseSync } from 'node:sqlite'
+import { mkdirSync } from 'node:fs'
+import { join, dirname } from 'node:path'
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts INTEGER NOT NULL,
+  type TEXT NOT NULL,
+  window_id TEXT,
+  payload TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS stage_state (
+  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+  current TEXT,          -- 当前占舞台的条目 JSON
+  updated_at INTEGER NOT NULL
+);
+`
+
+export function openStore(dataRoot) {
+  const file = join(dataRoot, 'state.db')
+  mkdirSync(dirname(file), { recursive: true })
+  const db = new DatabaseSync(file)
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 10000;')
+  db.exec(SCHEMA)
+  return db
+}
+
+export function getMeta(db, key, fallback = null) {
+  const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(key)
+  return row ? row.value : fallback
+}
+
+export function setMeta(db, key, value) {
+  db.prepare(
+    'INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+  ).run(key, String(value))
+}
+
+export function appendEvent(db, { ts, type, windowId = null, payload }) {
+  db.prepare('INSERT INTO events (ts, type, window_id, payload) VALUES (?, ?, ?, ?)')
+    .run(ts, type, windowId, JSON.stringify(payload))
+}
+
+export function getStage(db) {
+  const row = db.prepare('SELECT current FROM stage_state WHERE singleton = 1').get()
+  return row ? JSON.parse(row.current) : null
+}
+
+export function setStage(db, current) {
+  db.prepare(
+    `INSERT INTO stage_state (singleton, current, updated_at) VALUES (1, ?, ?)
+     ON CONFLICT(singleton) DO UPDATE SET current = excluded.current, updated_at = excluded.updated_at`
+  ).run(JSON.stringify(current), Date.now())
+}

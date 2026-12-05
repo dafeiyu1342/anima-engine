@@ -1,0 +1,33 @@
+// scripts/run-all-tests.mjs
+// 把所有测试连起来跑一遍，最后打印汇总：
+//   scripts/  版本与敏感信息检查脚本自己的测试
+//   engine/   node --test（单元/集成）+ e2e-verify.mjs（进程内端到端）
+//   panel/    npm test（多个套件，在假浏览器里跑，不是真浏览器）
+// 全部在进程内/假环境里跑——这不是在真实 DSH 里装机运行。
+// 用法：node scripts/run-all-tests.mjs    任何一项失败退出码 1。
+
+import { spawnSync } from 'node:child_process'
+import { join } from 'node:path'
+
+const root = join(import.meta.dirname, '..')
+const run = (cmd, args, cwd) => spawnSync(cmd, args, { cwd, encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1' } })
+const out = (r) => `${r.stdout ?? ''}\n${r.stderr ?? ''}`
+const num = (text, re) => { const m = text.match(re); return m ? Number(m[1]) : null }
+
+const results = []
+const add = (name, r, summary) => { results.push({ name, ok: r.status === 0, summary }); console.log(`${r.status === 0 ? 'PASS' : 'FAIL'}  ${name}  ${summary}`); if (r.status !== 0) console.log(out(r).split('\n').slice(-40).join('\n')) }
+
+{ const r = run(process.execPath, ['scripts/check-version.mjs'], root); add('版本一致性', r, out(r).trim().split('\n')[0]) }
+{ const r = run(process.execPath, ['scripts/check-sensitive.mjs'], root); add('敏感信息扫描', r, out(r).trim().split('\n')[0]) }
+{ const r = run(process.execPath, ['--test', ...['tests/scripts.test.mjs']], root); add('scripts 自测', r, `${num(out(r), /ℹ pass (\d+)/)} 通过 / ${num(out(r), /ℹ fail (\d+)/)} 失败`) }
+{ const r = run(process.execPath, ['--test'], join(root, 'engine')); add('engine 单元/集成', r, `${num(out(r), /ℹ pass (\d+)/)} 通过 / ${num(out(r), /ℹ fail (\d+)/)} 失败`) }
+{ const r = run(process.execPath, ['e2e-verify.mjs'], join(root, 'engine')); add('engine e2e（进程内）', r, out(r).trim().split('\n').pop()) }
+{
+  const r = run(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['test', '--silent'], join(root, 'panel'))
+  const counts = [...out(r).matchAll(/^结果：(\d+) 通过，(\d+) 失败/gm)].map((m) => [Number(m[1]), Number(m[2])])
+  add('panel（假浏览器）', r, `${counts.length} 个套件，${counts.reduce((a, c) => a + c[0], 0)} 项通过 / ${counts.reduce((a, c) => a + c[1], 0)} 项失败`)
+}
+
+const bad = results.filter((x) => !x.ok)
+console.log(`\n${bad.length === 0 ? '全部通过' : `失败 ${bad.length} 项：${bad.map((x) => x.name).join('、')}`}（Node ${process.version}；仅在进程内/假环境里跑过，未实际装机）`)
+process.exit(bad.length === 0 ? 0 : 1)
