@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { checkVersions, collectVersions } from '../scripts/check-version.mjs'
-import { bump } from '../scripts/bump-version.mjs'
+import { bump, todayLocal } from '../scripts/bump-version.mjs'
 import { scan } from '../scripts/check-sensitive.mjs'
 
 const SCRIPTS = join(import.meta.dirname, '..', 'scripts')
@@ -81,6 +81,19 @@ test('bump：一次改全所有地方，CHANGELOG 加一节，改完检查通过
   assert.throws(() => bump(r, 'v1.3'), /x\.y\.z/)
   assert.throws(() => bump(r, ''), /x\.y\.z/)
   cleanup(r)
+})
+
+test('todayLocal：用本地时区的日期，不是 UTC（本地跨午夜时两者会差一天）', () => {
+  // 2026-12-05T20:00Z = 上海 12-06 04:00：UTC 是 05，本地是 06
+  const d = new Date('2026-12-05T20:00:00Z')
+  const utcDay = d.toISOString().slice(0, 10)
+  assert.match(todayLocal(d), /^\d{4}-\d{2}-\d{2}$/)
+  if (process.env.TZ === 'Asia/Shanghai') {
+    assert.equal(todayLocal(d), '2026-12-06', '上海已是第二天')
+    assert.notEqual(todayLocal(d), utcDay)
+  } else if (process.env.TZ === 'UTC') {
+    assert.equal(todayLocal(d), '2026-12-05')
+  }
 })
 
 test('敏感信息：密钥、私钥、个人目录、邮箱、内网 IP 都能查出来；干净的通过', () => {

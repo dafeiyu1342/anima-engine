@@ -1,11 +1,13 @@
 {
   "name": "anima-engine-workspace",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Anima: a single-instance companion brain for DeepSeek Harness (engine + sidebar panel). Pre-release, tests only, never installed on a real host.",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
-  "engines": { "node": ">=22.13" },
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "test": "node scripts/run-all-tests.mjs",
     "test:scripts": "node --test tests/*.test.mjs",

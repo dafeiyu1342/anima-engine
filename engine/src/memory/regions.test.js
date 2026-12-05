@@ -11,9 +11,11 @@ const DAY = 86400e3
 const HOUR = 3600e3
 
 function rig() {
+  // 10*DAY 恰好是 UTC 午夜：练习天数（practiceDays）按“哪一天”分组，
+  // 不指定时区就会跟着运行机器的日界走（纽约时区下 +8h 会跨到下一天，测试假失败）。
   const clk = { t: 10 * DAY }
   const now = () => clk.t
-  const tunnel = createTunnel({ now })
+  const tunnel = createTunnel({ now, timezone: 'UTC' })
   return { clk, tunnel, now }
 }
 

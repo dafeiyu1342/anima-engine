@@ -12,15 +12,21 @@ import { join } from 'node:path'
 const root = join(import.meta.dirname, '..')
 const run = (cmd, args, cwd) => spawnSync(cmd, args, { cwd, encoding: 'utf8', env: { ...process.env, NODE_NO_WARNINGS: '1' } })
 const out = (r) => `${r.stdout ?? ''}\n${r.stderr ?? ''}`
-const num = (text, re) => { const m = text.match(re); return m ? Number(m[1]) : null }
+// 统计测试结果：Node 24 输出 `ℹ pass 12`，Node 22 输出 `# pass 12`，两种都要认
+const num = (text, re) => {
+  const m = text.match(re)
+  return m ? Number(m[1]) : null
+}
+const passed = (text) => num(text, /^\s*[ℹ#]\s+pass (\d+)/m)
+const failed = (text) => num(text, /^\s*[ℹ#]\s+fail (\d+)/m)
 
 const results = []
 const add = (name, r, summary) => { results.push({ name, ok: r.status === 0, summary }); console.log(`${r.status === 0 ? 'PASS' : 'FAIL'}  ${name}  ${summary}`); if (r.status !== 0) console.log(out(r).split('\n').slice(-40).join('\n')) }
 
 { const r = run(process.execPath, ['scripts/check-version.mjs'], root); add('版本一致性', r, out(r).trim().split('\n')[0]) }
 { const r = run(process.execPath, ['scripts/check-sensitive.mjs'], root); add('敏感信息扫描', r, out(r).trim().split('\n')[0]) }
-{ const r = run(process.execPath, ['--test', ...['tests/scripts.test.mjs']], root); add('scripts 自测', r, `${num(out(r), /ℹ pass (\d+)/)} 通过 / ${num(out(r), /ℹ fail (\d+)/)} 失败`) }
-{ const r = run(process.execPath, ['--test'], join(root, 'engine')); add('engine 单元/集成', r, `${num(out(r), /ℹ pass (\d+)/)} 通过 / ${num(out(r), /ℹ fail (\d+)/)} 失败`) }
+{ const r = run(process.execPath, ['--test', ...['tests/scripts.test.mjs']], root); add('scripts 自测', r, `${passed(out(r))} 通过 / ${failed(out(r))} 失败`) }
+{ const r = run(process.execPath, ['--test'], join(root, 'engine')); add('engine 单元/集成', r, `${passed(out(r))} 通过 / ${failed(out(r))} 失败`) }
 { const r = run(process.execPath, ['e2e-verify.mjs'], join(root, 'engine')); add('engine e2e（进程内）', r, out(r).trim().split('\n').pop()) }
 {
   const r = run(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['test', '--silent'], join(root, 'panel'))

@@ -16,6 +16,7 @@
 
 import { tokenize, similarity } from '../memory/tokens.js'
 import { NATURE, AROUSAL, BODY } from './emotion.js'
+import { dayKey } from '../core/day.js'
 
 export const CARE = { start: 0.5, rate: 0.3, halfDays: 30, floor: 0.05, sameAt: 0.35, max: 40, shown: 6 }
 export const HABIT = { halfDays: 3, fade: 0.35, sensitize: 0.15, maxSense: 4, strongAt: 0.6 }
@@ -83,7 +84,7 @@ export function coreAffect({ dims = {}, mood = 0, energy = 1 } = {}) {
   return { valence, arousal, energy, text }
 }
 
-export function createPsyche({ now = Date.now } = {}) {
+export function createPsyche({ now = Date.now, timezone = null } = {}) {
   let cares = []          // { text, w, v, n, at }
   let habit = {}          // { key: { n, s } } 习惯化 / 敏感化
   let used = {}           // { actTag: 次数 } 它实际用过的做法
@@ -193,7 +194,7 @@ export function createPsyche({ now = Date.now } = {}) {
   /** 和用户来了一句话：聊过的日子和来回都往上记。 */
   function meet(at = now()) {
     turns++
-    chatDays.add(new Date(at).toDateString())
+    chatDays.add(dayKey(at, timezone))
   }
 
   function closenessNow() {

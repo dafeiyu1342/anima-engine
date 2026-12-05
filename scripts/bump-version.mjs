@@ -10,7 +10,12 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { SEMVER, MARKED_FILES, checkVersions } from './check-version.mjs'
 
-export function bump(root, next, { date = new Date().toISOString().slice(0, 10) } = {}) {
+/** 今天的日期（本地时区）：发版日期按人所在时区，不用 UTC（UTC 会差一天）。 */
+export function todayLocal(d = new Date()) {
+  return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-')
+}
+
+export function bump(root, next, { date = todayLocal() } = {}) {
   if (!SEMVER.test(next)) throw new Error(`版本号必须是 x.y.z（可带 -预发布后缀）：${next}`)
   for (const rel of ['package.json', 'engine/package.json', 'panel/package.json']) {
     const p = join(root, rel)

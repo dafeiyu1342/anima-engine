@@ -34,6 +34,7 @@ import { createLLM } from './llm.js'
 import { createWatchdog } from './watchdog.js'
 import { createRetention } from './retention.js'
 import { migrate, SCHEMA_VERSION } from './version.js'
+import { dayKey } from './day.js'
 
 export function createBrain({ dataRoot } = {}) {
   const config = loadConfig(dataRoot)
@@ -49,15 +50,15 @@ export function createBrain({ dataRoot } = {}) {
   const bus = createBus()
   const stage = createStage()
   const memory = createMemory(store)
-  const tunnel = createTunnel()
+  const tunnel = createTunnel({ timezone: config.timezone })   // 日界跟着配置的时区，不跟机器
   const notebook = createNotebook()
   const paintings = createPaintings()
   const audit = createAudit(store, secret)
   const review = createReview(store, audit)
   const emotion = createEmotion()
   const neurochem = createNeurochem()
-  const psyche = createPsyche()
-  const loop = createLoop()
+  const psyche = createPsyche({ timezone: config.timezone })   // 聊天天数按配置时区分界
+  const loop = createLoop({ timezone: config.timezone })       // 每日 musing 计数按配置时区清零
   const clock = createClock({ timezone: config.timezone })
   // 自我模型（能动感/利害/知不知道）+ 扣带回的“不对劲”：感受和精神网通过回调接上
   const self = createSelf({
@@ -371,7 +372,7 @@ export function createBrain({ dataRoot } = {}) {
   function maybeDeepTidy() {
     if (!config.sleepEnabled) return null
     if (clock.hourOf() !== Number(config.deepTidyHour)) return null
-    const today = new Date().toDateString()
+    const today = dayKey(Date.now(), config.timezone)          // 深度整理的“一天”按配置时区，不跟机器
     if (lastDeepTidy === today) return null
     lastDeepTidy = today
     return sleepCycle().catch((e) => {

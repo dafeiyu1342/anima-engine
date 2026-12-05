@@ -12,6 +12,11 @@ jobs:
       matrix:
         # 声明的最低版本是 22.13，但本地只在 24.x 上跑过；把 22 也列出来，让 CI 告诉我们声明是否属实。
         node: ['22', '24']
+        # GitHub runner 是 UTC，开发机可能不是。曾经有两条测试靠机器时区碰巧通过（日期字面量没带时区、
+        # 按天分组跟机器日界走）。用两个时区跑，把这类问题在 CI 里就抓出来，而不是等到换台机器。
+        tz: ['UTC', 'America/New_York']
+    env:
+      TZ: ${{ matrix.tz }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

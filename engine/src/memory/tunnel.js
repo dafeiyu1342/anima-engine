@@ -19,6 +19,7 @@
 // 活跃度 vigor：用一次亮一点、不用按 7 天半衰期暗下去；先后：先后兴奋的两件事，隧道带上方向。
 
 import { tokenize, similarity } from './tokens.js'
+import { dayKey } from '../core/day.js'
 import {
   REGIONS, REGION, VIGOR, CLS, ISOLATED, ORDER, FADE as STAB,
   regionFor, productRegion, cortexFor, growStability, initialStability,
@@ -117,7 +118,7 @@ function buildAdjacency(tunnelList, nowMs, regionOf = () => null) {
   return adj
 }
 
-export function createTunnel({ now = Date.now } = {}) {
+export function createTunnel({ now = Date.now, timezone = null } = {}) {
   let nodes = []
   let tunnels = []
   let usedTunnels = new Set()
@@ -236,7 +237,7 @@ export function createTunnel({ now = Date.now } = {}) {
     n.stability = growStability(n, { spaced, k, hippo: n.region === 'hippocampus' && !n.copyOf })
     n.lastUsed = at
     n.recalls = Math.round(((n.recalls || 0) + k) * 100) / 100
-    const day = new Date(at).toDateString()
+    const day = dayKey(at, timezone)          // 日界明确：默认机器本地，给了时区就按时区
     if (k >= 1 && n.practiced !== day) {
       n.practiced = day
       n.practiceDays = (n.practiceDays || 0) + 1

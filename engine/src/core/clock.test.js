@@ -19,22 +19,34 @@ function make(initial = 0) {
   return { time, c, advance }
 }
 
+// 时间常量一律写成带 Z 的 UTC 瞬间。
+// 不带时区后缀的 `new Date('2026-12-05T02:00:00')` 会被解析成**运行机器的本地时间**：
+// 本机是 UTC+8 时刚好等于下面配置的 Asia/Shanghai，测试就假过了；换台 UTC 的机器就全错。
+const SHANGHAI = 'Asia/Shanghai'
+const at = (utc) => new Date(utc).getTime()
+
 test('身体时钟：昼夜 24 点插值——凌晨最困（正值），傍晚维持清醒区（负值）', () => {
-  let t = new Date('2026-12-05T02:00:00').getTime()
-  const night = createClock({ now: () => t, timezone: 'Asia/Shanghai' })
+  let t = at('2026-12-04T18:00:00Z')          // = 上海 12-05 02:00
+  const night = createClock({ now: () => t, timezone: SHANGHAI })
   assert.ok(night.circadian() > 0, '凌晨 2 点应偏困（正值）')
 
-  t = new Date('2026-12-05T18:00:00').getTime()
-  const evening = createClock({ now: () => t, timezone: 'Asia/Shanghai' })
+  t = at('2026-12-05T10:00:00Z')              // = 上海 12-05 18:00
+  const evening = createClock({ now: () => t, timezone: SHANGHAI })
   assert.ok(evening.circadian() < 0, '傍晚 18 点应偏清醒（负值，维持清醒区）')
   assert.ok(evening.inWakeZone(), '傍晚应处于难入睡的维持清醒区')
 })
 
 test('身体时钟：hour 返回真实几点（带时区，0~24 含分钟）', () => {
-  const t = new Date('2026-12-05T14:30:00').getTime()
-  const c = createClock({ now: () => t, timezone: 'Asia/Shanghai' })
+  const t = at('2026-12-05T06:30:00Z')        // = 上海 12-05 14:30
+  const c = createClock({ now: () => t, timezone: SHANGHAI })
   assert.equal(c.hour(), 14.5, '14:30 应返回 14.5')
   assert.equal(c.hourOf(), 14, 'hourOf 应取整数小时')
+
+  // 换个时区，同一瞬间就是别的钟点：证明 hour() 用的是配置的时区，不是机器时区
+  const ny = createClock({ now: () => t, timezone: 'America/New_York' })
+  assert.equal(ny.hour(), 1.5, '同一瞬间在纽约是 01:30（UTC-5）')
+  const utc = createClock({ now: () => t, timezone: 'UTC' })
+  assert.equal(utc.hour(), 6.5, '同一瞬间在 UTC 是 06:30')
 })
 
 test('身体时钟：醒着的时间按真实时间累积，长时间没 tick 记缺席（不在场）', () => {
