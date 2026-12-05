@@ -237,10 +237,24 @@ export function createBrain({ dataRoot } = {}) {
 
   // 统一主循环时钟：驱动所有随时间演化的子系统（情绪/神经化学/身体/内循环/记忆网）
   let lastTickAt = Date.now()
-  function tickAll() {
-    const nowMs = Date.now()
+  /**
+   * 心跳一步。
+   * @param {{ at?: number }} [options] at = 本步的时刻（ms），默认取真实时间。
+   *   可以显式传入是为了让「同一毫秒内被调用」这种情形能被测试确定地复现——
+   *   它过去只能靠运气（贴着创建时间调用时是否落在同一毫秒），CI 上因此偶发失败过。
+   */
+  function tickAll({ at = Date.now() } = {}) {
+    const nowMs = at
     const dtMin = Math.max(0, (nowMs - lastTickAt) / 60e3)
     lastTickAt = nowMs
+    // 心绪乱度是由当前状态算出的**瞬时值**，不随时间累积，所以放在「没有 elapsed 就不往下走」那道闸之前：
+    // 否则同一毫秒内被调用（进程刚起、测试紧贴创建）整段跳过，restless 永远停在旧值——面板和走神节奏都会拿到脏值。
+    // 心绪乱不乱：最强的情绪、察觉到的缺/满、没平息的“不对劲”，越强走神越频繁
+    const emoMax = Math.max(0, ...Object.values(emotion.snapshot().dims))
+    const needPull = Math.max(0, ...self.needCandidates().map((c) => c.pull))
+    const conflictPull = Math.max(0, ...self.conflicts().filter((c) => Date.now() - c.at < 3600e3).map((c) => c.pull))
+    loop.setRestless(1 - (1 - emoMax) * (1 - needPull) * (1 - conflictPull))
+
     if (dtMin <= 0) return null
     const clk = clock.snapshot()
     emotion.tick(dtMin, { asleep: clk.asleep, load: clk.load })
@@ -252,11 +266,6 @@ export function createBrain({ dataRoot } = {}) {
       self.needsStep()
       self.resolvePending(false)
     }
-    // 心绪乱不乱：最强的情绪、察觉到的缺/满、没平息的“不对劲”，越强走神越频繁
-    const emoMax = Math.max(0, ...Object.values(emotion.snapshot().dims))
-    const needPull = Math.max(0, ...self.needCandidates().map((c) => c.pull))
-    const conflictPull = Math.max(0, ...self.conflicts().filter((c) => Date.now() - c.at < 3600e3).map((c) => c.pull))
-    loop.setRestless(1 - (1 - emoMax) * (1 - needPull) * (1 - conflictPull))
     const r = loop.tick()                              // 欲望按真实时间：求不得/放下/长回来
     if (r && r.reason === 'urge' && r.action && (r.action.type === 'muse' || r.action.type === 'desire')) {
       drift({ about: r.action.type === 'desire' ? r.action.label : null })

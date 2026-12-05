@@ -27,6 +27,10 @@ const add = (name, r, summary) => { results.push({ name, ok: r.status === 0, sum
 { const r = run(process.execPath, ['scripts/check-sensitive.mjs'], root); add('敏感信息扫描', r, out(r).trim().split('\n')[0]) }
 { const r = run(process.execPath, ['--test', ...['tests/scripts.test.mjs']], root); add('scripts 自测', r, `${passed(out(r))} 通过 / ${failed(out(r))} 失败`) }
 { const r = run(process.execPath, ['--test'], join(root, 'engine')); add('engine 单元/集成', r, `${passed(out(r))} 通过 / ${failed(out(r))} 失败`) }
+// 引擎套件连着跑第二遍：专门用来抓「只在特定机器时序/进程状态才出现」的抖动测试。
+// v0.2.1 的 CI 就是这种情况——本地单跑一次全绿，CI 上随机一个 job 红。不做自动重试：
+// 重试会把抖动藏起来，而这里的声明是「只跑了测试」，测试必须诚实反映稳定与否。
+{ const r = run(process.execPath, ['--test'], join(root, 'engine')); add('engine 二跑（抓抖动）', r, `${passed(out(r))} 通过 / ${failed(out(r))} 失败`) }
 { const r = run(process.execPath, ['e2e-verify.mjs'], join(root, 'engine')); add('engine e2e（进程内）', r, out(r).trim().split('\n').pop()) }
 {
   const r = run(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['test', '--silent'], join(root, 'panel'))

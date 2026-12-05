@@ -399,3 +399,38 @@ test('集成：不对劲（扣带回）——预料落空时发出事件、拉�
   assert.ok(fresh.emotion.snapshot().pent.悲 > tired.emotion.snapshot().pent.悲, '越累越压不住想藏的难受')
   rmSync(root, { recursive: true, force: true })
 })
+
+// 回归：v0.2.1 之前 CI 偶发失败过（本机 200 次里 183 次）。
+// 根因：tickAll() 里「这一步没有 elapsed 就直接返回」那道闸，把**由当前状态算出的瞬时值** restless 一起挡住了。
+// 进程刚起、贴着创建时间调用时 dtMin = 0 → 整段跳过 → restless 停在旧值。时区/机器快慢只影响命中率。
+// 用 tickAll({ at }) 传一个不晚于上一步的时刻，就能确定地复现 dtMin=0，不再靠时序运气。
+test('回归：dtMin=0（同一毫秒）时，心绪乱度这个瞬时值仍然被刷新', () => {
+  const root = freshRoot()
+  const brain = createBrain({ dataRoot: root })
+  assert.equal(brain.status().loop.restless, 0, '初始平静')
+  for (let i = 0; i < 6; i++) brain.noteAgency('paint', 1, { label: '画画' })
+  brain.noteAgency('paint', 0, { label: '画画' })          // 预料落空：一条「不对劲」
+  assert.ok(brain.status().self.conflicts.length === 1)
+  brain.tickAll({ at: 1 })                                  // 远早于创建时刻 → dtMin 夹到 0
+  assert.ok(brain.status().loop.restless > 0, '没时间流逝也该刷新 restless（它是瞬时状态，不是累积量）')
+  const before = brain.status().loop.restless
+  for (let i = 0; i < 20; i++) brain.tickAll({ at: 1 })
+  assert.equal(brain.status().loop.restless, before, '同一状态下重复刷新结果稳定')
+  rmSync(root, { recursive: true, force: true })
+})
+
+test('回归：早退那道闸仍在——dtMin=0 不推进任何随时间演化的量，dtMin>0 才推进', () => {
+  const root = freshRoot()
+  const brain = createBrain({ dataRoot: root })
+  brain.tickAll({ at: 1 })                                  // 时间没走
+  const frozen = brain.status()
+  assert.equal(frozen.clock.livedMs, 0, 'dtMin=0：clock.tick 不该被调用，在场时长不涨')
+  brain.feel({ 喜: 0.25 })
+  const emo0 = brain.status().emotion.dims.喜
+  brain.tickAll({ at: 1 })
+  assert.equal(brain.status().emotion.dims.喜, emo0, 'dtMin=0：情绪不回落')
+  assert.equal(brain.status().clock.livedMs, 0, 'dtMin=0：在场时长仍不涨')
+  brain.tickAll({ at: 1 + 60e3 })                           // 过了一分钟
+  assert.ok(brain.status().emotion.dims.喜 < emo0, 'dtMin>0：情绪按真实时间回落')
+  rmSync(root, { recursive: true, force: true })
+})
