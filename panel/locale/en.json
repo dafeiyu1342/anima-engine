@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Anima panel",
-    "description": "A visualization panel for the Anima engine: two sibling sidebar entries — Status (live emotions and mood, body, wants, brain regions, character, self, notebook and paintings) and Settings (feature switches, windows, budget, drawing and search, keys).",
+    "title": "Lianxi Engine",
+    "description": "A visualization panel for the Lianxi engine: two sibling sidebar entries — Status (live emotions and mood, body, wants, brain regions, character, self, notebook and paintings) and Settings (feature switches, windows, budget, drawing and search, keys).",
     "detail": "docs/DETAIL.md"
   }
 }

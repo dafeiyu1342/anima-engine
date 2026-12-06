@@ -31,8 +31,8 @@
     {
       "name": "@local/anima-panel",
       "title": {
-        "en": "Anima panel",
-        "zh": "伴侣面板"
+        "en": "Lianxi Engine",
+        "zh": "鲢汐引擎"
       },
       "description": {
         "en": "A visualization panel for the Anima engine: two sibling sidebar entries, Status and Settings.",
