@@ -1,0 +1,77 @@
+{
+  "format": 1,
+  "title": {
+    "en": "Anima",
+    "zh": "Anima 插件"
+  },
+  "description": {
+    "en": "Plugins from the Anima companion engine project.",
+    "zh": "Anima 伴侣引擎项目发布的插件。"
+  },
+  "metadata": {
+    "categories": {
+      "panel": {
+        "title": {
+          "en": "Panels",
+          "zh": "面板"
+        }
+      }
+    },
+    "labels": {
+      "preview": {
+        "title": {
+          "en": "Preview",
+          "zh": "预发布"
+        }
+      }
+    },
+    "sortKeys": {}
+  },
+  "plugins": [
+    {
+      "name": "@local/anima-panel",
+      "title": {
+        "en": "Anima panel",
+        "zh": "伴侣面板"
+      },
+      "description": {
+        "en": "A visualization panel for the Anima engine: two sibling sidebar entries, Status and Settings.",
+        "zh": "伴侣引擎的可视化面板：侧边栏里两个平级入口——状态和设置。"
+      },
+      "icon": "panel/icon.svg",
+      "author": "dafeiyu1342",
+      "homepage": "https://github.com/dafeiyu1342/anima-engine",
+      "repository": {
+        "url": "https://github.com/dafeiyu1342/anima-engine",
+        "directory": "panel"
+      },
+      "metadata": {
+        "category": "panel",
+        "labels": [
+          "preview"
+        ],
+        "keywords": [
+          "anima",
+          "panel",
+          "sidebar",
+          "companion"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.2.2",
+          "publishTimestamp": 1796504885,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/dafeiyu1342/anima-engine",
+            "commit": "7d8fe2d83848b9aaefa8310e6dcad566899445ae",
+            "path": "panel"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.5"
+          }
+        }
+      ]
+    }
+  ]
+}
