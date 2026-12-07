@@ -1,6 +1,6 @@
 {
   "name": "@local/anima-panel",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": true,
   "type": "module",
   "description": "Visualization panel for the Anima engine: live status and settings, two sibling sidebar entries in DeepSeek Harness.",
