@@ -59,12 +59,12 @@
       },
       "versions": [
         {
-          "version": "0.2.2",
-          "publishTimestamp": 1796504885,
+          "version": "0.2.3",
+          "publishTimestamp": 1796608161,
           "source": {
             "type": "git",
             "url": "https://github.com/dafeiyu1342/anima-engine",
-            "commit": "7d8fe2d83848b9aaefa8310e6dcad566899445ae",
+            "commit": "ce74331b0bf6d063fdcb5077b8a0edb204059b33",
             "path": "panel"
           },
           "engines": {
