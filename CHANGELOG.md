@@ -24,9 +24,11 @@
 
 ### 状态
 - **首次实装**：面板已在开发机 DSH 上装过并点开过（引擎内嵌，装上即用）。仍未在别的宿主版本上装过，仍未接真实大模型 / 画图 / 搜索 API，仍未长时间连续运行。
-- **首推后修掉两个 CI 缺陷**（首次 push 后 CI 全红，根因与修复都在本版内）：
+- **首推后修掉三个 CI 缺陷**（首次 push 后 CI 红，根因与修复都在本版内）：
   - 面板测试在无宿主环境因找不到 `schemastery` 崩——`loadSchema()` 改为 fail-soft，无宿主时用内置极简 Schema 替身（真环境仍用宿主 schemastery）。
   - 引擎「非工作模式睡够了自动醒」测试依赖机器时区——测试显式写 `timezone: Asia/Shanghai` 钉住时区，与固定的 `EVENING` 时刻一致，不再随 CI 的 UTC/纽约时区抖动。
+  - 心跳护栏测试用固定 `sleep 2300ms` 等两拍，CI 慢机器上偶发跑不满两拍——改成轮询 `waitFor`（条件一满足就返回，带超时上限），消除对真实墙钟时序的依赖。
+  - `run-all-tests.mjs` 的 panel 统计兼容 Node 22 的 `# pass` 输出（原来只认 Node 24 的 `ℹ pass`，Node 22 下套件数少算）；失败时改打印「失败的测试名」而非最后 40 行，避免把排在中间的失败盖掉。
 - 测试数字：scripts 自测 8 项；engine 单元/集成 717 项（连跑两遍抓抖动，公开侧 1 条真模型测试按预期跳过）；e2e 12/12；panel 14 个套件 651 项检查。上海 / America/New_York 两个时区全绿。
 - 已知缺口（局部 reranker 不可行、小助手无任务发现/调度等）如实记录在 `docs/ARCHITECTURE-GAPS.md` 与 `engine/docs/gap-analysis.md`。
 

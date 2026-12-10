@@ -21,7 +21,20 @@ const passed = (text) => num(text, /^\s*[ℹ#]\s+pass (\d+)/m)
 const failed = (text) => num(text, /^\s*[ℹ#]\s+fail (\d+)/m)
 
 const results = []
-const add = (name, r, summary) => { results.push({ name, ok: r.status === 0, summary }); console.log(`${r.status === 0 ? 'PASS' : 'FAIL'}  ${name}  ${summary}`); if (r.status !== 0) console.log(out(r).split('\n').slice(-40).join('\n')) }
+const add = (name, r, summary) => {
+  results.push({ name, ok: r.status === 0, summary })
+  console.log(`${r.status === 0 ? 'PASS' : 'FAIL'}  ${name}  ${summary}`)
+  if (r.status !== 0) {
+    const text = out(r)
+    // 失败时优先打印「失败的测试」本身：TAP 的 not ok 行 + node:test 的 ✖ 块 + 断言详情。
+    // 只打最后 40 行会把排在中间的失败测试盖掉（v1.2.0 首推 CI 红时就没抓到失败测试名）。
+    const lines = text.split('\n')
+    const notOk = lines.filter((l) => /not ok|^\s*✖|AssertionError|^\s*# Subtest:/.test(l))
+    const tail = lines.slice(-40).join('\n')
+    if (notOk.length > 0) console.log(notOk.slice(0, 60).join('\n'))
+    else console.log(tail)
+  }
+}
 
 { const r = run(process.execPath, ['scripts/check-version.mjs'], root); add('版本一致性', r, out(r).trim().split('\n')[0]) }
 { const r = run(process.execPath, ['scripts/check-sensitive.mjs'], root); add('敏感信息扫描', r, out(r).trim().split('\n')[0]) }
@@ -40,8 +53,9 @@ const add = (name, r, summary) => { results.push({ name, ok: r.status === 0, sum
   //   node:test 的「ℹ pass N / ℹ fail M」（cognition / work-note / nerve，每个算一个套件）
   const counts = [...out(r).matchAll(/^结果：(\d+) 通过，(\d+) 失败/gm)].map((m) => [Number(m[1]), Number(m[2])])
   for (const m of out(r).matchAll(/^(\d+) 通过 \/ (\d+) 失败/gm)) counts.push([Number(m[1]), Number(m[2])])
-  const ntPass = [...out(r).matchAll(/^ℹ pass (\d+)/gm)].map((m) => Number(m[1]))
-  const ntFail = [...out(r).matchAll(/^ℹ fail (\d+)/gm)].map((m) => Number(m[1]))
+  // node:test 的输出格式：Node 24 是 `ℹ pass N`，Node 22 是 `# pass N`，两种都要认（cognition / work-note / nerve）
+  const ntPass = [...out(r).matchAll(/^\s*[ℹ#]\s+pass (\d+)/gm)].map((m) => Number(m[1]))
+  const ntFail = [...out(r).matchAll(/^\s*[ℹ#]\s+fail (\d+)/gm)].map((m) => Number(m[1]))
   // 每个 node:test 套件输出一组 pass/fail；pass 和 fail 各成一行，按出现顺序配对（pass 在前）。
   for (let i = 0; i < ntPass.length; i++) counts.push([ntPass[i], ntFail[i] ?? 0])
   add('panel（假浏览器）', r, `${counts.length} 个套件，${counts.reduce((a, c) => a + c[0], 0)} 项通过 / ${counts.reduce((a, c) => a + c[1], 0)} 项失败`)

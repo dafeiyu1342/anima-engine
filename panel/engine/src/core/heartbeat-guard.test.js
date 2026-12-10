@@ -11,6 +11,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { boot } from '../index.js'
 
+// 轮询等条件满足，而不是固定 sleep 一段时长。
+// 固定 sleep 依赖真实墙钟时序：CI 慢机器上 2.3s 内心跳可能只跑 1 拍，`calls >= 2` 偶发失败（v1.2.0 首推就撞上过）。
+// 轮询更快（条件一满足就返回）也更稳（最多等到 deadline）。
+async function waitFor(cond, { deadline = 5000, step = 50, what = 'condition' } = {}) {
+  const t0 = Date.now()
+  for (;;) {
+    if (cond()) return
+    if (Date.now() - t0 >= deadline) throw new Error(`等不到 ${what}（${deadline}ms 超时）`)
+    await new Promise((resolve) => setTimeout(resolve, step))
+  }
+}
+
 test('step() 抛错：进程不退出，错误被记下，下一拍照常跑', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'lianxi-heartbeat-'))
   const origError = console.error
@@ -22,9 +34,8 @@ test('step() 抛错：进程不退出，错误被记下，下一拍照常跑', a
     assert.equal(running.heartbeatErrors(), 0)
     let calls = 0
     running.brain.step = () => { calls++; throw new Error('step 炸了') }
-    // 等两拍（TICK_MS = 1s）
-    await new Promise((resolve) => setTimeout(resolve, 2300))
-    assert.ok(calls >= 2, `心跳还在跑：${calls}`)
+    // 等至少两拍（TICK_MS = 1s）
+    await waitFor(() => calls >= 2, { what: '心跳跑满两拍' })
     assert.ok(running.heartbeatErrors() >= 2, `错误被记下：${running.heartbeatErrors()}`)
     assert.ok(logged.some((x) => x.includes('step 炸了')), '日志里有原因')
   } finally {
@@ -42,7 +53,7 @@ test('tickAll() 返回的 Promise 拒绝：算错误但不退出（不能让未�
   try {
     running = boot({ dataRoot: dir })
     running.brain.tickAll = () => Promise.reject(new Error('tickAll 炸了'))
-    await new Promise((resolve) => setTimeout(resolve, 2300))
+    await waitFor(() => running.heartbeatErrors() >= 1, { what: '拒绝被接住并记下' })
     assert.ok(running.heartbeatErrors() >= 1, `拒绝被接住并记下：${running.heartbeatErrors()}`)
   } finally {
     console.error = origError
@@ -59,7 +70,7 @@ test('tickAll() 同步抛错：同样不退出', async () => {
   try {
     running = boot({ dataRoot: dir })
     running.brain.tickAll = () => { throw new Error('同步炸了') }
-    await new Promise((resolve) => setTimeout(resolve, 2300))
+    await waitFor(() => running.heartbeatErrors() >= 1, { what: '同步抛错被接住' })
     assert.ok(running.heartbeatErrors() >= 1, String(running.heartbeatErrors()))
   } finally {
     console.error = origError
