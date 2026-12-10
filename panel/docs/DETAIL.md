@@ -1,6 +1,6 @@
-# 伴侣面板
+# 鲢汐面板
 
-在 DeepSeek Harness 的右侧 Sidebar 里给伴侣引擎装两个平级入口：**状态**和**设置**。
+在 DeepSeek Harness 的右侧 Sidebar 里给鲢汐装三个平级入口：**状态**、**设置**和**小助手**（小助手默认关）。
 
 ---
 
@@ -8,10 +8,11 @@
 
 | 入口 | 干什么 | 数据从哪来 |
 |---|---|---|
-| 【伴侣 · 状态】 | 实时可视化：13 维情绪、身体时钟、内循环、记忆与治理 | 只读 `brain.status()`，变化时推送 |
-| 【伴侣 · 设置】 | 功能开关、时段、预算、治理、密钥 | 写 `saveConfig(patch)`，精确字段合并 |
+| 【鲢汐 · 状态】 | 实时可视化：13 维情绪、身体时钟、内循环、记忆与治理 | 只读 `brain.status()`，变化时推送 |
+| 【鲢汐 · 设置】 | 功能开关、时段、预算、治理、密钥 | 写 `saveConfig(patch)`，精确字段合并 |
+| 【鲢汐 · 小助手】 | 默认关的执行体：自动化任务账本、额度、交回门槛、权限 | 只读 `/assistant`，开关和额度走 `/config` |
 
-两个入口**平级**，不是「设置页里嵌套可视化」。
+三个入口**平级**，不是「设置页里嵌套可视化」。
 
 ---
 
@@ -70,10 +71,10 @@ Host 侧还有一道白名单：只有上表里出现的配置字段能从面板
 
 ### 1. 备好引擎
 
-面板用动态 import 从**引擎目录**加载引擎。引擎目录里要有 `src/index.js`（本仓库里就是 `engine/`）：
+引擎**已经内嵌在面板包里**（`panel/engine/`），装上即用，通常不用单独备。面板用动态 import 从**引擎目录**加载引擎，引擎目录里要有 `src/index.js`：
 
 ```
-anima-engine-src/
+engine/                     ← 内嵌在面板包里的引擎
 ├── package.json
 └── src/
     ├── index.js          ← boot() 入口
@@ -84,33 +85,33 @@ anima-engine-src/
 
 在 DSH 的 Plugin Manager 里安装本地 bundle 目录（本仓库的 `panel/`；本地目录安装是**链接**，不要挪动或删除这个目录）。装完重启 DSH。
 
-> 界面入口的叫法可能和实际不同；**这一步没有在真实 DSH 里装过**，详见仓库的 `docs/INSTALL.md`。
+> 界面入口的叫法可能和实际不同；这一步在开发机的 DSH 上实装过一次，详见仓库的 `docs/INSTALL.md`。
 
-### 3. 告诉它引擎在哪儿
+### 3. 告诉它引擎在哪儿（通常不用）
 
-两种方式，二选一：
+引擎内嵌后**不用配**：面板会优先用面板包内的 `engine/`。若你偏要用自己的引擎副本，两种方式二选一：
 
 ```bash
 # 环境变量
-export ANIMA_ENGINE_ROOT=/绝对路径/anima-engine-src
-export ANIMA_DATA_ROOT=$HOME/.anima-engine
+export LIANXI_ENGINE_ROOT=/绝对路径/lianxi-engine-src
+export LIANXI_DATA_ROOT=$HOME/.lianxi-engine
 ```
 
 或者在 profile 的 `cordis.patch.yml` 里改那一行的 `config`：
 
 ```yaml
-- id: anima-panel
-  name: '@local/anima-panel'
+- id: lianxi-panel
+  name: '@local/lianxi-panel'
   config:
-    engineRoot: /绝对路径/anima-engine-src
+    engineRoot: /绝对路径/lianxi-engine-src
     dataRoot: /绝对路径/数据目录
 ```
 
-`engineRoot` 留空时，依次找：面板包同级的 `engine/`、同级的 `repo/`、**进程工作目录**下的 `anima-engine-src/`，第一个里面有 `src/index.js` 的就用。找不到时每块显示「引擎未加载」，错误信息里写着它找的是哪个路径。`dataRoot` 留空时用引擎自己的默认值（`~/.anima-engine`）。
+`engineRoot` 留空时，依次找：面板包内的 `engine/`、面板包同级的 `engine/`、同级的 `repo/`、**进程工作目录**下的 `lianxi-engine-src/`，第一个里面有 `src/index.js` 的就用。找不到时每块显示「引擎未加载」，错误信息里写着它找的是哪个路径。`dataRoot` 留空时用引擎自己的默认值（`~/.lianxi-engine`）。
 
 ### 4. 打开面板
 
-右侧 Sidebar 的引导页里有「伴侣状态」和「伴侣设置」两个入口。也可以直接开 Sidebar 的 tab 条。
+右侧 Sidebar 的引导页里有「鲢汐状态」「鲢汐设置」「鲢汐小助手」三个入口。也可以直接开 Sidebar 的 tab 条。
 
 ---
 
@@ -121,10 +122,9 @@ export ANIMA_DATA_ROOT=$HOME/.anima-engine
 常见原因：
 
 - `engineRoot` 指错目录，或目录里没有 `src/index.js`
-- 引擎依赖没装（引擎的 `dependencies` 要自己 `npm install`）
 - 数据目录权限不对
 
-Host 的日志里会有一条 `[anima-panel] 引擎未加载：<原因>`。
+Host 的日志里会有一条 `[lianxi-panel] 引擎未加载：<原因>`。
 
 ---
 
@@ -134,18 +134,18 @@ Host 的日志里会有一条 `[anima-panel] 引擎未加载：<原因>`。
 浏览器面板
    │  同源 fetch（一次性）
    ▼
-/api/anima/status   GET    → brain.view()            只读内存快照（首屏 / 兜底）；老引擎没有 view() 就退回 status()
-/api/anima/config   GET    → config + 密钥状态        密钥只有掩码
-/api/anima/config   POST   → saveConfig(patch)        精确字段合并
-/api/anima/secret   POST   → 写密钥（name: main|image|search）   出来的是掩码
+/api/lianxi/status   GET    → brain.view()            只读内存快照（首屏 / 兜底）；老引擎没有 view() 就退回 status()
+/api/lianxi/config   GET    → config + 密钥状态        密钥只有掩码
+/api/lianxi/config   POST   → saveConfig(patch)        精确字段合并
+/api/lianxi/secret   POST   → 写密钥（name: main|image|search）   出来的是掩码
    │
    ▼
-伴侣引擎（brain）
+鲢汐（brain）
 
 浏览器面板
    │  EventSource（长连接）
    ▼
-/api/anima/events   GET    → SSE 推送                 变化时推一帧，不变不推
+/api/lianxi/events   GET    → SSE 推送                 变化时推一帧，不变不推
 ```
 
 面板不直接碰 sqlite，不直接写配置文件。
@@ -157,7 +157,7 @@ Host 的日志里会有一条 `[anima-panel] 引擎未加载：<原因>`。
 面板不轮询。数据一变，Host 就推一帧过来。
 
 ```
-浏览器 EventSource ──GET /api/anima/events──▶ Host
+浏览器 EventSource ──GET /api/lianxi/events──▶ Host
    ▲                                              │ 按引擎心跳采样
    │  data: {type:'status', status:{...}}          │ 只在「可感知的变化」出现时推
    └──────────────────────────────────────────────┘
@@ -196,16 +196,22 @@ Host 的日志里会有一条 `[anima-panel] 引擎未加载：<原因>`。
 
 ```bash
 node test/verify.mjs <引擎目录>      # Host 半边：真引擎 + 真路由
-node test/render.mjs <引擎目录>      # 浏览器半边：真数据渲染两个面板
+node test/render.mjs <引擎目录>      # 浏览器半边：真数据渲染面板
 node test/interaction.mjs            # 交互：开关、二次确认、密钥
 node test/realtime.mjs               # 变化检测 + SSE 路由
 node test/live-client.mjs            # 浏览器消费 SSE + 轮询兜底
 node test/panel-v2.mjs               # 新区块、时间/困意、共用 SSE、变化检测、帧大小
 node test/panel-tools.mjs            # 画图/搜索设置、具名密钥、取值校验、本子/画册（前端↔Host↔引擎端到端）
 node test/panel-retention.mjs        # 日志清理：Host 取值校验、状态页展示、设置页写入（端到端）
+node test/panel-assistant.mjs        # 小助手页（第三个平级入口）：Host 白名单 + 前端端到端
+node test/cognition.mjs              # 「鲢汐此刻」接进系统提示词的接线
+node test/work-note.mjs              # 只有产生后果的工具会进她的记忆
+node test/nerve.mjs                  # 神经接线层薄转发（分流/路由/说话意图）
+node test/cognition-live.mjs         # 「鲢汐此刻」端到端（真 Host + 真引擎）
+node test/engine-root.mjs            # 引擎目录查找顺序（含内嵌 panel/engine 优先）
 ```
 
-引擎目录默认是仓库里的 `../engine`（和面板同级），也可以传绝对路径。`npm test` 一次跑完全部。
+引擎目录默认是面板包内的 `engine/`（内嵌形态），也可以传绝对路径。`npm test` 一次跑完全部。
 
 - **`verify.mjs`** 用真引擎起一个 brain，用假宿主跑 `apply()`，逐条调路由，核对返回结构和安全规则（白名单、掩码、503 降级）。
 - **`render.mjs`** 搭一个最小假浏览器（`window` / `document` / `fetch`），把 `client.js` 的工厂跑起来，拿真引擎数据渲染两个面板，核对 DOM 结构、情绪排序、两个入口平级。

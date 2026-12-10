@@ -25,21 +25,41 @@ export function boot(options = {}) {
   // 定时快照（默认每分钟；记忆本体在 sqlite 里自带持久化，这里存的是随时间演化的状态）
   brain.watchdog.start()
 
+  // 工作模式 = 睡着：重启时 workMode 已经是 true（没有「变化」，saveConfig 联动不触发），
+  // 这里补上——工作模式开着，她就该睡着、听不到。不跑整理链（forceAsleep）。
+  if (brain.config?.workModeEnabled === true && !brain.clock?.snapshot()?.asleep) {
+    brain.forceAsleep?.()
+  }
+
   // 注意：不再注册 window:message 监听器 —— brain.receive() 已经负责
   // 把消息 push 进舞台；再注册会导致同一条消息被 push 两次（重复写入）。
 
   // 统一主循环时钟
+  // 一次心跳出错不能把整个进程带走：嵌在宿主里（DSH 面板）时，未捕获异常 = 宿主退出。
+  // 出错就记下来、跳过这一拍，下一拍照常。
+  let heartbeatErrors = 0
   const heartbeat = setInterval(() => {
-    const item = brain.step()
-    if (item) {
-      brain.bus.emit('stage:focus', item)
+    try {
+      brain.step()                      // 上台的事 brain.step() 自己会广播 stage:focus（原来这里再广播一次，每件事面板会看到两遍）
+    } catch (cause) {
+      heartbeatErrors++
+      console.error('[heartbeat] step 出错（跳过这一拍）：', cause)
     }
-    brain.tickAll()  // 驱动随时间演化（情绪回落/身体时钟/内循环）
+    try {
+      const p = brain.tickAll()  // 心跳驱动（单写者串行链已排队；fire-and-forget 即可，不需要等）
+      if (p && typeof p.catch === 'function') {
+        p.catch((cause) => { heartbeatErrors++; console.error('[heartbeat] tickAll 出错（不影响下一拍）：', cause) })
+      }
+    } catch (cause) {
+      heartbeatErrors++
+      console.error('[heartbeat] tickAll 同步出错：', cause)
+    }
   }, TICK_MS)
 
   return {
     brain,
     restored,
+    heartbeatErrors: () => heartbeatErrors,
     stop() {
       clearInterval(heartbeat)
       brain.watchdog.stop()
@@ -59,10 +79,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (stopping) return
     stopping = true
     running.stop()
-    console.log(`[anima] 收到 ${signal}：已存快照并停止`)
+    console.log(`[lianxi] 收到 ${signal}：已存快照并停止`)
     process.exit(0)
   }
   process.on('SIGINT', () => shutdown('SIGINT'))
   process.on('SIGTERM', () => shutdown('SIGTERM'))
-  console.log(`[anima] 已启动，数据目录：${defaultDataRoot()}；${running.restored.ok ? '已从快照恢复' : '没有可恢复的快照，按全新状态启动'}`)
+  console.log(`[lianxi] 已启动，数据目录：${defaultDataRoot()}；${running.restored.ok ? '已从快照恢复' : '没有可恢复的快照，按全新状态启动'}`)
 }

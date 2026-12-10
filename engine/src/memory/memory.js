@@ -84,6 +84,12 @@ export function createMemory(db) {
       .run(Date.now(), id)
   }
 
+  // 全库遍历（不含沉寂）：向量建库、整理这类「覆盖整个记忆」的操作用。
+  // 注意：这和「召回」不是一回事——召回要限制 top N，建库要覆盖全库。
+  function all() {
+    return db.prepare('SELECT * FROM nodes WHERE silenced = 0 ORDER BY created_at DESC').all().map(hydrate)
+  }
+
   function count({ layer = null } = {}) {
     const row = layer
       ? db.prepare('SELECT COUNT(*) c FROM nodes WHERE layer = ?').get(layer)
@@ -91,7 +97,7 @@ export function createMemory(db) {
     return row.c
   }
 
-  return { add, get, update, list, silence, reactivate, touch, count }
+  return { add, get, update, list, all, silence, reactivate, touch, count }
 }
 
 function hydrate(row) {

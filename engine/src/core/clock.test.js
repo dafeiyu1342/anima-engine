@@ -155,3 +155,150 @@ test('身体时钟：loadState 崩溃恢复——awake/debt/slow/strain/asleep �
   assert.equal(s.slowHours, saved.slowHours, 'slow 应写回')
   assert.equal(s.strain, saved.strain, 'strain 应写回')
 })
+
+// ---- 挡睡（规格 v1.3 §3.1）：困了却睡不着，最多挡 1 小时 ----
+
+/** 造一个已醒 awakeHours 小时的 clock，时间定在 utc 那一刻。 */
+function clockAsleepReady(utc, awakeHours) {
+  const t = at(utc)
+  const c = createClock({ now: () => t, timezone: SHANGHAI })
+  c.loadState({ awakeMs: awakeHours * 3600e3 })
+  return c
+}
+
+test('挡睡：还没困到程度就不谈挡不挡', () => {
+  const c = clockAsleepReady('2026-12-05T10:00:00Z', 2)   // 上海 18:00，才醒 2 小时
+  assert.ok(c.pressure() < 1.5, `pressure=${c.pressure()}`)
+  assert.equal(c.sleepyEnough(), false)
+  c.noteSleepPressure({ arousal: 0.99, ne: 0.99 })        // 就算很激动也不挡：还不困
+  assert.equal(c.sleepBlocked(), false)
+  assert.equal(c.exhausted(), false, '没困到不算撑不住')
+  assert.equal(c.blockedMinutes(), 0)
+})
+
+test('挡睡：困了但没有挡的理由 → 能睡（exhausted）', () => {
+  const c = clockAsleepReady('2026-12-05T04:00:00Z', 26)  // 上海 12:00，醒 26 小时
+  assert.ok(c.pressure() >= 1.5 && c.pressure() < 1.6, `pressure=${c.pressure()}`)
+  assert.equal(c.inWakeZone(), false, '中午不在维持清醒区')
+  c.noteSleepPressure({ arousal: 0.2, ne: 0.4 })
+  assert.equal(c.sleepBlocked(), false)
+  assert.equal(c.exhausted(), true, '困了、不激动、不在清醒区：能睡')
+})
+
+test('挡睡：太激动（唤醒度 ≥0.7）睡不着', () => {
+  const c = clockAsleepReady('2026-12-05T04:00:00Z', 26)
+  c.noteSleepPressure({ arousal: 0.7, ne: 0.4 })
+  assert.equal(c.sleepBlocked(), true)
+  assert.equal(c.exhausted(), false, '困但不能睡')
+  assert.equal(c.blockedMinutes(), 0, '刚开始挡')
+})
+
+test('挡睡：去甲肾上腺素 ≥0.8 也睡不着（和虚穹枢 CHEM.neOverload 一致）', () => {
+  const c = clockAsleepReady('2026-12-05T04:00:00Z', 26)
+  c.noteSleepPressure({ arousal: 0.2, ne: 0.8 })
+  assert.equal(c.sleepBlocked(), true)
+  c.noteSleepPressure({ arousal: 0.2, ne: 0.79 })
+  assert.equal(c.sleepBlocked(), false, '差一点就不挡')
+})
+
+test('挡睡：傍晚最清醒那段，困意没到很高就睡不着（wakeZone）', () => {
+  const c = clockAsleepReady('2026-12-05T10:00:00Z', 28)  // 上海 18:00，醒 28 小时
+  assert.ok(c.inWakeZone(), '18 点在维持清醒区')
+  assert.ok(c.pressure() >= 1.5 && c.pressure() < 1.6, `pressure=${c.pressure()}`)
+  c.noteSleepPressure({ arousal: 0.1, ne: 0.3 })          // 一点都不激动
+  assert.equal(c.sleepBlocked(), true, '但就是清醒区，睡不着')
+})
+
+test('挡睡限时 1 小时：挡满就强制睡，不和它耗（V12）', () => {
+  const t = at('2026-12-05T04:00:00Z')           // 上海 12:00，circadian=-0.08
+  const c = createClock({ now: () => t, timezone: SHANGHAI })
+  c.loadState({ awakeMs: 26 * 3600e3 })          // pressure≈1.545，在 [1.5,1.6) 挡睡窗口
+  c.noteSleepPressure({ arousal: 0.9, ne: 0.5 })
+  assert.equal(c.sleepBlocked(), true, '刚开始：挡着')
+
+  // 直接改 blockedSince 到「挡了 59 分钟」——不靠 tick 推进，因为 tick 会涨 awake，
+  // 59 分钟就够把 pressure 从 1.545 推到 1.6 以上，误触发「熬过头豁免」，测不到限时。
+  c.loadState({ ...c.snapshot(), blockedSince: t - 59 * 60e3 })
+  assert.equal(c.sleepBlocked(), true, '59 分钟：还在挡')
+  assert.ok(c.blockedMinutes() >= 59, `挡了 ${c.blockedMinutes()} 分钟`)
+
+  // 挡了 61 分钟：超过 1 小时，强制睡
+  c.loadState({ ...c.snapshot(), blockedSince: t - 61 * 60e3 })
+  assert.equal(c.sleepBlocked(), false, '挡满 1 小时：不再挡，强制睡')
+  assert.equal(c.exhausted(), true, '撑不住了')
+  assert.ok(c.pressure() < 1.6, `pressure=${c.pressure()} 还没熬过头，确实是「限时」起的作用，不是熬过头豁免`)
+})
+
+test('挡睡：困过头（pressure ≥1.6）什么都不挡（熬过头豁免）', () => {
+  const c = clockAsleepReady('2026-12-04T18:00:00Z', 28)  // 上海 02:00，凌晨最困
+  assert.ok(c.pressure() >= 1.6, `pressure=${c.pressure()}`)
+  c.noteSleepPressure({ arousal: 0.99, ne: 0.99 })        // 再激动也没用
+  assert.equal(c.sleepBlocked(), false)
+  assert.equal(c.exhausted(), true, '熬到这个程度：照样睡')
+})
+
+test('挡睡期间压力照涨（不是冻住）——越熬越困，挡不住', () => {
+  const time = { t: at('2026-12-05T04:00:00Z') }
+  const c = createClock({ now: () => time.t, timezone: SHANGHAI })
+  c.loadState({ awakeMs: 26 * 3600e3 })
+  const p0 = c.pressure()
+  for (let i = 0; i < 6; i++) { time.t += 10 * 60e3; c.tick(); c.noteSleepPressure({ arousal: 0.9, ne: 0.5 }) }
+  assert.ok(c.pressure() > p0, `压力从 ${p0} 涨到 ${c.pressure()}`)
+})
+
+test('挡睡：睡着了就不记；醒了重新算；挡的理由消失也清空', () => {
+  const c = clockAsleepReady('2026-12-05T04:00:00Z', 26)
+  c.noteSleepPressure({ arousal: 0.9 })
+  assert.ok(c.snapshot().blockedSince !== null)
+  c.noteSleepPressure({ arousal: 0.1 })                   // 不激动了
+  assert.equal(c.snapshot().blockedSince, null, '理由没了就清空')
+  c.noteSleepPressure({ arousal: 0.9 })
+  c.fallAsleep()
+  c.noteSleepPressure({ arousal: 0.9 })
+  assert.equal(c.snapshot().blockedSince, null, '睡着了不算挡')
+  assert.equal(c.sleepBlocked(), false)
+})
+
+test('挡睡状态进快照、能恢复（崩溃后接着算，不重新开始熬）', () => {
+  const time = { t: at('2026-12-05T04:00:00Z') }
+  const c = createClock({ now: () => time.t, timezone: SHANGHAI })
+  c.loadState({ awakeMs: 26 * 3600e3 })
+  c.noteSleepPressure({ arousal: 0.9 })
+  time.t += 30 * 60e3
+  c.tick()
+  c.noteSleepPressure({ arousal: 0.9 })
+  const snap = c.snapshot()
+  assert.equal(snap.sleepBlocked, true)
+  assert.ok(snap.blockedMinutes >= 30, `快照里记着挡住了 ${snap.blockedMinutes} 分钟`)
+
+  const time2 = { t: time.t }
+  const restored = createClock({ now: () => time2.t, timezone: SHANGHAI })
+  restored.loadState(JSON.parse(JSON.stringify(snap)))
+  assert.equal(restored.snapshot().sleepBlocked, true, '恢复后还在挡')
+  assert.ok(restored.blockedMinutes() >= 30, '接着算，不是从零开始')
+  time2.t += 31 * 60e3                                    // 累计超过 1 小时
+  restored.tick()
+  assert.equal(restored.sleepBlocked(), false, '过了 1 小时照样强制睡')
+})
+
+test('挡睡：tireless（免困模式）什么都不挡', () => {
+  const t = at('2026-12-05T04:00:00Z')
+  const c = createClock({ now: () => t, timezone: SHANGHAI, tireless: true })
+  c.loadState({ awakeMs: 40 * 3600e3 })
+  c.noteSleepPressure({ arousal: 0.99, ne: 0.99 })
+  assert.equal(c.sleepyEnough(), false)
+  assert.equal(c.sleepBlocked(), false)
+  assert.equal(c.exhausted(), false)
+})
+
+test('挡睡：恢复快照时 blockedSince 为 null 不能被当成 0（否则会永远挡满）', () => {
+  const c = clockAsleepReady('2026-12-05T04:00:00Z', 26)
+  const snap = c.snapshot()
+  assert.equal(snap.blockedSince, null, '本来没挡')
+  const restored = createClock({ now: () => at('2026-12-05T04:00:00Z'), timezone: SHANGHAI })
+  restored.loadState(JSON.parse(JSON.stringify(snap)))   // snapshot 里 blockedSince 是 null
+  assert.equal(restored.snapshot().blockedSince, null, '恢复后仍是 null，不是 0')
+  assert.equal(restored.blockedMinutes(), 0, '不是三千万分钟')
+  restored.noteSleepPressure({ arousal: 0.9 })
+  assert.equal(restored.sleepBlocked(), true, '现在开始挡，而且是正常的 1 小时内')
+})

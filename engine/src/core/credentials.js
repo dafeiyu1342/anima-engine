@@ -10,7 +10,7 @@ import { getMeta, setMeta } from './store.js'
 
 const SECRET_KEY = 'audit_secret'
 
-export function getOrCreateAuditSecret(store, { envKey = 'ANIMA_AUDIT_SECRET' } = {}) {
+export function getOrCreateAuditSecret(store, { envKey = 'LIANXI_AUDIT_SECRET' } = {}) {
   // 1. 环境变量优先（用户显式配置的密钥）
   const fromEnv = process.env[envKey]
   if (fromEnv && fromEnv.length >= 32) {
@@ -31,7 +31,9 @@ export function getOrCreateAuditSecret(store, { envKey = 'ANIMA_AUDIT_SECRET' } 
 // 敏感值只存凭据库（meta 表，数据目录内），不进 config.json；读出来只给掩码，绝不回显明文。
 // 面板和日志里出现的永远是 maskSecret() 的结果。
 
-export const SECRET_NAMES = ['image', 'search']
+// main：主对话 / 反思 / 整理用的那个模型的密钥（规格 2.5 / 2.6）。
+// image / search：画图 / 搜索各自的密钥，互不共用。
+export const SECRET_NAMES = ['main', 'image', 'search']
 
 const secretKey = (name) => `secret:${name}`
 

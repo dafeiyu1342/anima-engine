@@ -73,7 +73,7 @@ const ctx = {
   },
 }
 exports.apply(ctx)
-const t = ctx.locale.bind('animaPanel')
+const t = ctx.locale.bind('lianxiPanel')
 const StatusBody = slots.find((s) => s.options.key.endsWith('#status')).component
 const SettingsBody = slots.find((s) => s.options.key.endsWith('#settings')).component
 
@@ -125,9 +125,9 @@ globalThis.fetch = async () => {
 MiniReact.resetInstances()
 let html = MiniReact.renderToMarkup(StatusBody, { t })
 check('挂载后开了 EventSource', FakeEventSource.instances.length === 1)
-check('连的是 /api/anima/events',
-  FakeEventSource.instances[0]?.url === '/api/anima/events', FakeEventSource.instances[0]?.url)
-check('挂载时还没数据 → loading', html.includes('data-anima-status="loading"'))
+check('连的是 /api/lianxi/events',
+  FakeEventSource.instances[0]?.url === '/api/lianxi/events', FakeEventSource.instances[0]?.url)
+check('挂载时还没数据 → loading', html.includes('data-lianxi-status="loading"'))
 check('挂载没有起轮询', polls === 0, `轮询了 ${polls} 次`)
 
 const source = FakeEventSource.instances[0]
@@ -135,7 +135,7 @@ const source = FakeEventSource.instances[0]
 // 推一帧
 source.fire('message', { data: JSON.stringify({ type: 'status', status: makeStatus({ memory: 777 }) }) })
 html = MiniReact.renderToMarkup(StatusBody, { t })
-check('收到帧 → 面板渲染完成', html.includes('data-anima-status="ready"'), html.slice(0, 200))
+check('收到帧 → 面板渲染完成', html.includes('data-lianxi-status="ready"'), html.slice(0, 200))
 check('帧里的记忆数显示出来了', html.includes('777'), html.match(/lx-card-value">(\d+)/)?.[1])
 check('收到帧后没起轮询', polls === 0, `轮询了 ${polls} 次`)
 
@@ -156,10 +156,10 @@ check('新帧 → 情绪条出现喜', html.includes('>喜<'))
 // 坏帧：不该崩
 source.fire('message', { data: '{not json' })
 html = MiniReact.renderToMarkup(StatusBody, { t })
-check('坏帧不崩', html.includes('data-anima-status="ready"'))
+check('坏帧不崩', html.includes('data-lianxi-status="ready"'))
 source.fire('message', { data: JSON.stringify({ type: 'other' }) })
 html = MiniReact.renderToMarkup(StatusBody, { t })
-check('非 status 帧被忽略', html.includes('data-anima-status="ready"'))
+check('非 status 帧被忽略', html.includes('data-lianxi-status="ready"'))
 
 // ---------- [2] SSE 断了：退回轮询 ----------
 console.log('\n[2] SSE 出错：自动退回轮询')
@@ -170,7 +170,7 @@ check('出错后起了轮询', polls > pollsBefore, `之前 ${pollsBefore}，现
 
 // 轮询拿到数据后，面板照常有内容
 html = MiniReact.renderToMarkup(StatusBody, { t })
-check('轮询兜底让面板有数据', html.includes('data-anima-status="ready"'), html.slice(0, 200))
+check('轮询兜底让面板有数据', html.includes('data-lianxi-status="ready"'), html.slice(0, 200))
 
 // ---------- [3] 卸载清理 ----------
 console.log('\n[3] 卸载')
@@ -187,7 +187,7 @@ html = MiniReact.renderToMarkup(StatusBody, { t })
 await new Promise((resolve) => setTimeout(resolve, 30))
 check('没有 EventSource 也起轮询', polls > 0, `轮询了 ${polls} 次`)
 html = MiniReact.renderToMarkup(StatusBody, { t })
-check('轮询让面板渲染完成', html.includes('data-anima-status="ready"'), html.slice(0, 200))
+check('轮询让面板渲染完成', html.includes('data-lianxi-status="ready"'), html.slice(0, 200))
 MiniReact.unmountAll()
 
 // ---------- [5] 设置面板跟着配置走 ----------
@@ -204,7 +204,7 @@ MiniReact.resetInstances()
 let settingsHtml = MiniReact.renderToMarkup(SettingsBody, { t })
 await new Promise((resolve) => setTimeout(resolve, 20))
 settingsHtml = MiniReact.renderToMarkup(SettingsBody, { t })
-check('设置面板渲染完成', settingsHtml.includes('data-anima-settings="ready"'), settingsHtml.slice(0, 200))
+check('设置面板渲染完成', settingsHtml.includes('data-lianxi-settings="ready"'), settingsHtml.slice(0, 200))
 check('每日上限初始 30', settingsHtml.includes('value="30"'))
 
 const settingsSource = FakeEventSource.instances[0]

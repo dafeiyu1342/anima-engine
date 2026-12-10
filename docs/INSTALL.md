@@ -1,9 +1,8 @@
 # 安装说明
 
-版本 <!--v-->0.2.3<!--/v-->
+版本 <!--v-->1.2.0<!--/v-->
 
-> **⚠️ 这份说明没有照着实际装过一遍。**
-> 它是对照代码和 DeepSeek Harness（DSH）的插件文档写出来的；整套东西只跑过自动化测试，没有在真实 DSH 里装机运行过。第一次装的人**很可能会碰到这里没写到的问题**——欢迎开 issue，并把实际遇到的情况补回这份文档。
+> **这份说明在 1.2.0 起照着开发机的 DSH 实装过一次**（面板内嵌引擎，装上即用）。但第一次在**别的机器 / 别的宿主版本**上装的人**仍可能碰到这里没写到的问题**——欢迎开 issue，并把实际遇到的情况补回这份文档。
 > 每一步后面标了**能不能被测试覆盖**。
 
 ## 0. 你需要什么
@@ -18,7 +17,7 @@
 ## 1. 先在本地确认测试能过
 
 ```bash
-git clone https://github.com/dafeiyu1342/anima-engine.git && cd anima-engine
+git clone https://github.com/dafeiyu1342/lianxi.git && cd lianxi
 node --version            # >= 22.13
 npm test                  # 全部测试；有失败先别往下装
 ```
@@ -27,10 +26,10 @@ npm test                  # 全部测试；有失败先别往下装
 ## 2. 只想跑引擎（不装面板）
 
 ```bash
-ANIMA_DATA_ROOT=$HOME/.anima-engine node engine/src/index.js
+LIANXI_DATA_ROOT=$HOME/.lianxi-engine node engine/src/index.js
 ```
 - 启动后一直运行，主循环每秒一次；`Ctrl-C`（SIGINT）或 SIGTERM 会存最后一份快照再退出。
-- 数据目录默认 `~/.anima-engine`（`ANIMA_DATA_ROOT` 可改）：`state.db`（记忆）、`config.json`（配置）、`snapshots/`（崩溃恢复快照）。**代码升级永远不会覆盖这个目录。**
+- 数据目录默认 `~/.lianxi-engine`（`LIANXI_DATA_ROOT` 可改）：`state.db`（记忆）、`config.json`（配置）、`snapshots/`（崩溃恢复快照）。**代码升级永远不会覆盖这个目录。**
 - 第一次运行会写出默认的 `config.json`；之后只做字段合并，不整段覆盖。配置项见 [`engine/docs/settings.md`](../engine/docs/settings.md)。
 
 *可被测试覆盖：启动 / 信号 / 快照恢复有子进程测试；**长时间运行没有测过**。*
@@ -42,18 +41,18 @@ ANIMA_DATA_ROOT=$HOME/.anima-engine node engine/src/index.js
 1. 打开 DSH 的 Plugin Manager，选择**安装本地 bundle 目录**，指向本仓库的 `panel/` 目录。
    - 也可以让 DSH 里的 agent 调用它的 `plugin_manager` 工具的 `install_bundle` 动作，路径填 `panel/` 的绝对路径。
    - 本地目录安装是**链接**，不是拷贝：别删这个目录，也别挪动它。
-2. 面板要找到引擎目录。**不用配**也行：它会依次找面板包同级的 `engine/`、同级的 `repo/`、`<DSH 启动目录>/anima-engine-src`，第一个里面有 `src/index.js` 的就用。要指别处，设环境变量后重启 DSH：
+2. 引擎**已经内嵌在面板包里**（`panel/engine/`），所以**不用配**引擎目录：装上即用。若你偏要用自己的引擎副本，面板会依次找面板包内的 `engine/`、面板包同级的 `engine/`、同级的 `repo/`、`<DSH 启动目录>/lianxi-engine-src`，第一个里面有 `src/index.js` 的就用。要指别处，设环境变量后重启 DSH：
    ```bash
-   export ANIMA_ENGINE_ROOT=/绝对路径/anima-engine/engine
-   export ANIMA_DATA_ROOT=$HOME/.anima-engine
+   export LIANXI_ENGINE_ROOT=/绝对路径/lianxi/engine
+   export LIANXI_DATA_ROOT=$HOME/.lianxi-engine
    ```
-3. 重启 DSH（替换已安装的包需要重启才会载入新代码）。右侧边栏应出现两个平级入口：**状态**、**设置**。
+3. 重启 DSH（替换已安装的包需要重启才会载入新代码）。右侧边栏应出现三个平级入口：**状态**、**设置**、**小助手**（小助手默认关，要开需在设置里显式打开）。
 
-*可被测试覆盖：引擎目录的查找顺序有测试；bundle 清单和补丁文件的格式照 DSH 文档写的，**没有真的装过**；侧边栏入口是否出现、样式是否正常，**只在假浏览器里验证过**。*
+*可被测试覆盖：引擎目录的查找顺序有测试；bundle 清单和补丁文件的格式照 DSH 文档写的，开发机实装过一次；侧边栏入口是否出现、样式是否正常，**只在假浏览器里验证过**。*
 
 ### 装完后怎么确认
 
-- 状态页每块都显示“引擎未加载” → 面板没找到引擎。错误信息里会写**它找的是哪个路径**，照着改 `ANIMA_ENGINE_ROOT`。
+- 状态页每块都显示“引擎未加载” → 面板没找到引擎。错误信息里会写**它找的是哪个路径**，照着改 `LIANXI_ENGINE_ROOT`。
 - 状态页有数据、数字在动（情绪、困意、时间）→ 引擎在跑。
 - 设置页改一个开关 → 刷新后还在；`config.json`（第一次运行就会写出完整的默认配置）里只有那个字段的值变了，其他字段的值不变。
 - 密钥只显示“已配置 / 未配置”和掩码，**不会回显明文**；它存在引擎的凭据库里，不在 `config.json`。

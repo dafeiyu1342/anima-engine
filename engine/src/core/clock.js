@@ -14,9 +14,10 @@
 //
 // 与虚穹枢的差异（接口层，非机制层）：
 //   - tick() 用注入的 now() 绝对时间戳驱动（等价原版 tick(now)），dtMin 参数保留但不用于 awake 累积
-//   - 额外暴露 meet()/gapHours()/hourOf()/awakeHours()/snapshot()/loadState()（Anima 时间感知 + 崩溃恢复）
+//   - 额外暴露 meet()/gapHours()/hourOf()/awakeHours()/snapshot()/loadState()（Lianxi 时间感知 + 崩溃恢复）
 
 import { focusOf } from '../self/self.js'
+import { hourIn } from './tz.js'
 
 const MINUTE = 60e3
 const HOUR = 3600e3
@@ -39,6 +40,13 @@ const DEBT = { payRate: 1, max: 2 * TIRED_AFTER, slowBuildDays: 3, slowRepayDays
 // 脑力疲劳 0~1：费脑子攒，歇着慢慢退，睡着退得快。让人累，不让人困
 const STRAIN = { restHalfMinutes: 20, asleepHalfMinutes: 5, weight: 0.6 }
 
+// 挡睡（规格 v1.3 §3.1）：困到 worst 之后，
+//   太激动（唤醒度）或去甲太高，或正处在傍晚最清醒那段 → 一时睡不着；
+//   但熬过头（pressure ≥ overTired）什么都不挡；而且最多挡 maxBlockedHours，到点强制睡。
+//   注：companion-core 用 worst+0.3=1.8 被判「豁免太高」（失眠病根），鲢汐用 worst+0.1。
+//   挡睡期间 pressure 照涨（这本来就是它的作用：越熬越困）。
+const SLEEP_BLOCK = { worst: 1.5, overTired: 1.6, arousalAt: 0.7, neAt: 0.8, maxBlockedHours: 1 }
+
 export function createClock({ now = Date.now, timezone = null, tireless = false } = {}) {
   const started = now()
   let lived = 0     // 实际在场了多久（ms）
@@ -48,20 +56,14 @@ export function createClock({ now = Date.now, timezone = null, tireless = false 
   let strain = 0    // 脑力疲劳 0~1
   let last = now()  // 上次心跳的真实时间
   let asleep = false
-  let lastSeen = now()  // 上次和用户对话的时间（gap 时间感知，Anima 扩展）
-  let absentMin = 0     // 累计不在场（分钟，Anima 扩展）
+  let blockedSince = null // 困了却被挡着睡的起点（毫秒）；没被挡就是 null（规格 v1.3 §3.1，进快照）
+  let lastSeen = now()  // 上次和用户对话的时间（gap 时间感知，Lianxi 扩展）
+  let absentMin = 0     // 累计不在场（分钟，Lianxi 扩展）
 
   /** 现在几点（0~24，带分钟）：真实的几点。 */
   function hour() {
+    if (timezone) return hourIn(now(), timezone)     // 格式化器缓存在 tz.js：hour() 每次心跳被调用几十次，不能每次新建
     const d = new Date(now())
-    if (timezone) {
-      const parts = new Intl.DateTimeFormat('en-US', {
-        timeZone: timezone, hour: '2-digit', minute: '2-digit', hour12: false,
-      }).formatToParts(d)
-      const h = Number(parts.find((p) => p.type === 'hour')?.value ?? '0')
-      const m = Number(parts.find((p) => p.type === 'minute')?.value ?? '0')
-      return h + m / 60
-    }
     return d.getHours() + d.getMinutes() / 60
   }
 
@@ -102,6 +104,53 @@ export function createClock({ now = Date.now, timezone = null, tireless = false 
   /** 睡够了：困意退下去，自己会醒。 */
   function restedEnough() {
     return pressure() < SLEEP.wakeAt
+  }
+
+  /**
+   * 此刻困了没有（到该睡的程度）。够困才有资格谈「被挡住」。
+   * @returns {boolean}
+   */
+  function sleepyEnough() {
+    return !tireless && pressure() >= SLEEP_BLOCK.worst
+  }
+
+  /**
+   * 此刻是不是「困了却睡不着」（规格 v1.3 §3.1）。纯读，不改状态：挡睡的计时由 tick 维护。
+   * 挡的四条：太激动、去甲太高、正在傍晚最清醒那段、以及困过头之后不再挡（豁免）。
+   * 挡住超过 maxBlockedHours 也返回 false —— 到点强制睡，不许一直熬。
+   * @returns {boolean}
+   */
+  function sleepBlocked() {
+    if (!sleepyEnough()) return false
+    if (pressure() >= SLEEP_BLOCK.overTired) return false   // 熬过头：什么都不挡
+    if (blockedSince === null) return false                 // 现在没有挡的理由
+    return now() - blockedSince < SLEEP_BLOCK.maxBlockedHours * HOUR
+  }
+
+  /** 困到该睡了、而且没被挡住：这就是「撑不住了，可以睡」。 */
+  function exhausted() {
+    return sleepyEnough() && !sleepBlocked()
+  }
+
+  /** 被挡着睡了多久（分钟）。没被挡是 0。 */
+  function blockedMinutes() {
+    return blockedSince === null ? 0 : Math.max(0, (now() - blockedSince) / MINUTE)
+  }
+
+  /**
+   * 每跳一次更新挡睡计时（由 brain 在 tick 后传入此刻的唤醒度和去甲水平；clock 自己算不出来）。
+   * 状态机很简单：还困着、又有挡的理由 → 记下起点；否则清空。
+   * 挡满 maxBlockedHours 之后仍然记着起点（好让 blockedMinutes 能报告「挡了多久」），但 sleepBlocked() 不再挡。
+   * @param {{ arousal?: number, ne?: number }} [state] 唤醒度 0~1、去甲 0~1
+   */
+  function noteSleepPressure({ arousal = null, ne = null } = {}) {
+    if (asleep || tireless) { blockedSince = null; return }
+    if (!sleepyEnough()) { blockedSince = null; return }
+    if (pressure() >= SLEEP_BLOCK.overTired) { blockedSince = null; return }   // 熬过头：豁免
+    const aroused = (arousal !== null && Number(arousal) >= SLEEP_BLOCK.arousalAt)
+      || (ne !== null && Number(ne) >= SLEEP_BLOCK.neAt)
+    if (!aroused && !inWakeZone()) { blockedSince = null; return }
+    if (blockedSince === null) blockedSince = now()
   }
 
   /** 注意力（前额叶）：累了最先不灵——困意 + 脑力疲劳到一半开始掉，最差时只剩一半。 */
@@ -206,6 +255,9 @@ export function createClock({ now = Date.now, timezone = null, tireless = false 
       livedMs: Math.round(lived),
       inWakeZone: inWakeZone(),
       restedEnough: restedEnough(),
+      sleepBlocked: sleepBlocked(),        // 困了却睡不着（挡睡中）
+      blockedSince,                        // 挡睡的起点（毫秒）；进快照，崩溃恢复后接着算
+      blockedMinutes: round1(blockedMinutes()),
     }
   }
 
@@ -222,6 +274,10 @@ export function createClock({ now = Date.now, timezone = null, tireless = false 
     strain = clamp(Number(s.strain ?? s.fatigue) || 0, 0, 1)
     absentMin = Math.max(0, Number(s.absentMin) || 0)
     asleep = !!s.asleep
+    // 注意 null 不能走 Number()：Number(null) === 0，会被当成「1970 年就开始挡」，从此永远挡满
+    blockedSince = (s.blockedSince !== null && s.blockedSince !== undefined && Number.isFinite(Number(s.blockedSince)))
+      ? Number(s.blockedSince)
+      : null
     if (Number.isFinite(Number(s.lastSeen))) lastSeen = Number(s.lastSeen)
     if (Number.isFinite(Number(s.last))) last = Number(s.last)
     return snapshot()
@@ -229,7 +285,9 @@ export function createClock({ now = Date.now, timezone = null, tireless = false 
 
   return {
     hour, hourOf, circadian, inWakeZone, pressure, tired, load, focus, restedEnough,
+    sleepyEnough, sleepBlocked, exhausted, blockedMinutes, noteSleepPressure,
     awakeHours, gapHours, meet, tick, exert, fallAsleep, wakeUp, snapshot, loadState,
+    SLEEP_BLOCK, SLEEP,
   }
 }
 

@@ -68,5 +68,33 @@ export function createNotebook({ now = Date.now, store = null } = {}) {
     return { pieces: list(), count: pieces.length }
   }
 
-  return { write, read, edit, remove, list, snapshot }
+  /** 落快照用：完整内容（顺序即写入顺序），重启后本子不丢。 */
+  function state() {
+    return { pieces: pieces.map((p) => ({ ...p })), nextId }
+  }
+
+  /** 从快照恢复：逐篇校验，坏的丢掉，上限照旧守（不让坏快照撑爆本子）。 */
+  function loadState(s) {
+    if (!s || typeof s !== 'object' || !Array.isArray(s.pieces)) return false
+    const kept = []
+    let chars = 0
+    for (const p of s.pieces) {
+      if (!p || typeof p !== 'object') continue
+      const id = typeof p.id === 'string' && /^n\d+$/.test(p.id) ? p.id : null
+      const text = typeof p.text === 'string' ? p.text : null
+      if (!id || text === null) continue
+      if (kept.length >= LIMIT.pieces || chars + text.length > LIMIT.totalChars) break
+      if (kept.some((k) => k.id === id)) continue
+      const at = Number.isFinite(Number(p.at)) ? Number(p.at) : 0
+      const touched = Number.isFinite(Number(p.touched)) ? Number(p.touched) : at
+      kept.push({ id, book: String(p.book ?? '默认'), title: String(p.title ?? ''), text, at, touched })
+      chars += text.length
+    }
+    pieces = kept
+    const maxId = kept.reduce((m, p) => Math.max(m, Number(p.id.slice(1))), 0)
+    nextId = Math.max(maxId + 1, Number.isInteger(s.nextId) ? s.nextId : 1)   // 编号只增不回头，删掉的号不复用
+    return true
+  }
+
+  return { write, read, edit, remove, list, snapshot, state, loadState }
 }

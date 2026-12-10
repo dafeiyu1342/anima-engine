@@ -65,7 +65,7 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
 
   /** 保持度 = e^(-距上次想起的天数 / 稳定度)；没有任何连接的神经元褪得快（ISOLATED）。 */
   function clarity(node, at = now()) {
-    const linked = tunnel.tunnels.some((t) => !t.dormant && (t.a === node.id || t.b === node.id))
+    const linked = tunnel.linked(node.id)          // 亮着的隧道，或贴着别的
     const speed = linked ? 1 : 1.5
     const stability = node.stability || 30
     return Math.exp(-Math.max(0, at - (node.lastUsed ?? node.lastActive ?? at)) / DAY * speed / stability)
@@ -172,11 +172,12 @@ export function createRecall({ tunnel, now = Date.now, focus = () => 1, neLevel 
 
   // ---------- 竞争与抑制 ----------
 
-  /** 两件记忆算不算对手：内容相似（贴在同一团的「集群」这里用相似度近似）。 */
+  /** 两件记忆算不算对手（对齐 _rivals）：先看贴在不贴在同一团（集群 / 贴合），再看内容相似。 */
   function rivals(a, b, tokMap) {
     const na = tunnel.node(a)
     const nb = tunnel.node(b)
     if (!na || !nb) return false
+    if (tunnel.sameGroup(a, b)) return true
     const tb = tokMap ? tokMap.get(b) : fragmentTokens(nb)
     return similarity({ text: na.text }, tb) >= CONTEST.similar
   }

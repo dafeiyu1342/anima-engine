@@ -49,4 +49,14 @@ CREATE TABLE IF NOT EXISTS nodes (
 
 CREATE INDEX IF NOT EXISTS idx_nodes_layer ON nodes(layer);
 CREATE INDEX IF NOT EXISTS idx_nodes_created ON nodes(created_at);
+
+-- 记忆向量：一条记忆一个向量，int8 量化后 base64 存 q；t 是编码指纹（模型/模板变了旧向量作废）。
+-- 向量覆盖【全库】，持久化（重启不丢）；「召回多少条」是另一回事，不在这里限制。
+CREATE TABLE IF NOT EXISTS vectors (
+  node_id TEXT PRIMARY KEY,
+  h TEXT NOT NULL,        -- 内容哈希：内容变了重算
+  q TEXT NOT NULL,        -- base64 的 int8 向量
+  s REAL NOT NULL,        -- 量化比例
+  t TEXT NOT NULL         -- 编码指纹
+);
 `

@@ -207,3 +207,14 @@ test('激素按自己的基线适应（皮质醇 0.2、催产素 0.3），不是
   assert.ok(s.tones.cortisol > 0.2)
   assert.ok(s.levels.cortisol < s.hormones.cortisol, `适应了高皮质醇：感受到的 ${s.levels.cortisol} < 浓度 ${s.hormones.cortisol}`)
 })
+
+test('V4：无人 2 小时，去甲肾上腺素（ne）回落到 0.6 以下', () => {
+  const n = createNeurochem()
+  // 顶到高位：单次 apply 封顶 ±0.25，连推几把把 ne 推上去
+  for (let i = 0; i < 4; i++) n.apply({ ne: 0.25 })
+  const peak = n.level('ne')
+  assert.ok(peak >= 0.7, `ne 顶到高位 ${peak}`)
+  // 无人 2 小时（120 分钟，ne 半衰期 1h）
+  n.tick(120)
+  assert.ok(n.level('ne') < 0.6, `2h 后 ne=${n.level('ne')} 应 < 0.6`)
+})

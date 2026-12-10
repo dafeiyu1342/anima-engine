@@ -1,0 +1,123 @@
+// src/core/bedtime-sleep.test.js
+// 手动入睡 / 叫醒（用户道晚安 → 鲢汐同步睡）。
+
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createBrain } from './brain.js'
+
+const asleep = (b) => b.clock.snapshot().asleep
+
+function fresh(opts = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'lianxi-bed-'))
+  const brain = createBrain({ dataRoot: dir, ...opts })
+  return { brain, done: () => rmSync(dir, { recursive: true, force: true }) }
+}
+
+// 固定到傍晚 19:30（circadian 最清醒，byHour[19]≈-0.25）：身体睡够后 pressure 必然 < wakeAt，
+// 这样「睡够了自动醒」的断言不依赖测试跑在几点（凌晨跑 circadian 是 +0.15，会假失败）。
+const EVENING = () => new Date('2026-12-11T19:30:00+08:00').getTime()
+
+test('goToSleep：不管困不困，用户说睡就睡', async () => {
+  const { brain, done } = fresh()
+  assert.equal(asleep(brain), false, '起始醒着')
+  const ok = await brain.goToSleep()
+  assert.equal(ok, true, '应当入睡成功')
+  assert.equal(asleep(brain), true, '状态真的变成睡着')
+  done()
+})
+
+test('goToSleep：整理完保持睡着，不立刻醒', async () => {
+  const { brain, done } = fresh()
+  await brain.goToSleep()
+  // stayAsleep 语义：整理链跑完，仍保持 asleep（自动睡眠由 maybeWake 才叫醒）
+  assert.equal(asleep(brain), true, '整理完不该自己醒')
+  done()
+})
+
+test('goToSleep：已经在睡 → 返回 false，不重复入睡', async () => {
+  const { brain, done } = fresh()
+  await brain.goToSleep()
+  const again = await brain.goToSleep()
+  assert.equal(again, false, '已经睡着不再睡')
+  done()
+})
+
+test('wakeUp：手动叫醒，状态回醒着', async () => {
+  const { brain, done } = fresh()
+  await brain.goToSleep()
+  assert.equal(asleep(brain), true)
+  const woke = brain.wakeUp()
+  assert.equal(woke, true, '应当叫醒成功')
+  assert.equal(asleep(brain), false, '状态回醒着')
+  done()
+})
+
+test('wakeUp：本来就醒着 → 返回 false', () => {
+  const { brain, done } = fresh()
+  assert.equal(asleep(brain), false)
+  assert.equal(brain.wakeUp(), false, '没睡不叫醒')
+  done()
+})
+
+test('goToSleep 不设 sleepEnabled 的卡——手动睡是用户明确指令', async () => {
+  const { brain, done } = fresh()
+  brain.config.sleepEnabled = false
+  const ok = await brain.goToSleep()
+  assert.equal(ok, true, '即使 sleepEnabled=false，手动睡也要生效')
+  assert.equal(asleep(brain), true)
+  done()
+})
+
+test('工作模式：睡够了也不自动醒，关工作模式才能叫醒', async () => {
+  const { brain, done } = fresh()
+  await brain.goToSleep()
+  assert.equal(asleep(brain), true)
+  brain.config.workModeEnabled = true
+  // 把身体调到「睡够了」：醒着时间、睡眠债都清零，困意退到谷底
+  brain.clock.loadState({ ...brain.clock.snapshot(), awakeMs: 0, debtMs: 0, slowMs: 0 })
+  await brain.tickAll()
+  assert.equal(asleep(brain), true, '工作模式下即使睡够也不自动醒（等用户关工作模式）')
+  // 关工作模式 + 手动叫醒
+  brain.config.workModeEnabled = false
+  brain.wakeUp()
+  assert.equal(asleep(brain), false, '关工作模式后能叫醒')
+  done()
+})
+
+test('对照：非工作模式，睡够了会自动醒', async () => {
+  const { brain, done } = fresh({ now: EVENING })
+  await brain.goToSleep()
+  assert.equal(asleep(brain), true)
+  // 不设 workMode，把身体调到睡够（傍晚 circadian 最低，pressure 必低于 wakeAt）
+  brain.clock.loadState({ ...brain.clock.snapshot(), awakeMs: 0, debtMs: 0, slowMs: 0 })
+  await brain.tickAll()
+  // 非工作模式：maybeWake 该把睡够的她叫醒
+  assert.equal(asleep(brain), false, '非工作模式睡够了自动醒')
+  done()
+})
+
+test('forceAsleep：只置睡着，不跑整理（情绪不因此退到三成）', async () => {
+  const { brain, done } = fresh()
+  // 造一点情绪：先记一条带情绪的事，让 emotion 有值
+  await brain.receive({ payload: '我有点难过' })
+  await brain.tickAll()
+  const before = brain.emotion.snapshot().dims
+  assert.equal(asleep(brain), false)
+  const ok = brain.forceAsleep()
+  assert.equal(ok, true, '纯入睡要成功')
+  assert.equal(asleep(brain), true, '状态睡着')
+  const after = brain.emotion.snapshot().dims
+  // 纯入睡不跑 endSleep，情绪不应被整体压到三成（对比 sleepCycle 会退到 0.3 倍）
+  assert.deepEqual(after, before, '纯入睡不改情绪（整理链才退）')
+  done()
+})
+
+test('forceAsleep：已经睡着 → 返回 false，不重复', async () => {
+  const { brain, done } = fresh()
+  brain.forceAsleep()
+  assert.equal(brain.forceAsleep(), false, '已经睡着不再置')
+  done()
+})

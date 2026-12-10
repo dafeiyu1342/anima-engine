@@ -26,7 +26,10 @@ import {
 } from './regions.js'
 
 const RULES = {
+  joinAt: 0.5,       // 亲和度到这个程度，新的就「贴着」它长（集群），不再长隧道
   linkAt: 0.08,      // 亲和度阈值
+  contactLength: 1.2, // 隧道缩到这么短、又这么宽，就贴合成一团（悲让它更容易）
+  contactWidth: 6,
   minScale: 1,
   maxScale: 10,
   fadeDays: 30,      // 节点活跃度半衰期
@@ -44,7 +47,7 @@ const TUNNEL_C = {
   labileHalfLifeHours: 24,
   regrowShare: 0.5,
 }
-const SPROUT_C = { pruneDays: 7 }
+const SPROUT_C = { pruneDays: 7, links: 5 }   // links：新神经元最多伸出几条隧道（原版：最像的 2 条正式 + 试探的，共 5 条）
 const COMPETE_C = { share: 0.3 }
 const ORDER_C = { bias: 0.4 }
 const SURFACE_C = { minPass: 0.15, maxHops: 3, vivid: 0.5 }
@@ -59,7 +62,19 @@ const round = (v) => Math.round(v * 100) / 100
 const pairKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`)
 
 // 旧版 tokens（保留原接口：chars + 整段词，确保已有测试不变）
+// 纯函数、每次 plant 要对全部已有节点各算一遍：按文本记下来（返回只读数组，调用方只遍历 / includes）
+const tokenMemo = new Map()
 function tokens_old(text) {
+  const key = String(text || '')
+  let t = tokenMemo.get(key)
+  if (!t) {
+    if (tokenMemo.size > 50000) tokenMemo.clear()
+    t = tokens_old_raw(key)
+    tokenMemo.set(key, t)
+  }
+  return t
+}
+function tokens_old_raw(text) {
   const s = String(text || '')
   const STOP = new Set(['我','你','他','她','它','们','的','了','是','在','很','就','都','也','有','和','与','不','这','那','好'])
   const chars = (s.match(/[\u4e00-\u9fa5]/g) || []).filter((c) => !STOP.has(c))
@@ -97,7 +112,7 @@ function reachOf(t, nowMs) {
 }
 
 // 邻接表：grow 中的隧道用起来像最细最长的，长通了就正常
-function buildAdjacency(tunnelList, nowMs, regionOf = () => null) {
+function buildAdjacency(tunnelList, nowMs, regionOf = () => null, contactList = []) {
   const adj = new Map()
   const add = (id, e) => {
     const list = adj.get(id)
@@ -115,12 +130,21 @@ function buildAdjacency(tunnelList, nowMs, regionOf = () => null) {
     add(t.a, { to: t.b, length, width, dir })
     add(t.b, { to: t.a, length, width, dir: -dir })
   }
+  // 贴合：长度 0、宽度无限——激活传过去不损耗
+  for (const [a, b] of contactList) {
+    add(a, { to: b, length: 0, width: Infinity, dir: 0 })
+    add(b, { to: a, length: 0, width: Infinity, dir: 0 })
+  }
   return adj
 }
 
-export function createTunnel({ now = Date.now, timezone = null } = {}) {
+export function createTunnel({ now = Date.now, timezone = null, pull = () => 0 } = {}) {
   let nodes = []
   let tunnels = []
+  // 贴合（contacts）：贴在一起的两个神经元，激活传过去不损耗（长度 0、宽度无限），彼此不再长隧道；
+  // 连成一片的就是一「团」（group），同一团里的互为对手（竞争抑制时先压相似的重复）。
+  let contacts = []                        // [[a, b], …]
+  let contactIndex = null                  // 懒建的索引：{ keys: Set, adj: Map }；contacts 变了置空
   let usedTunnels = new Set()
   let firing = []                          // 最近兴奋过的（先后：隧道带方向）
   const development = { regions: {} }      // 脑区发育：{ key: { order, from, at, innate? } }，大脑的形状是长出来的
@@ -152,35 +176,183 @@ export function createTunnel({ now = Date.now, timezone = null } = {}) {
     return tunnels.find((t) => (t.a === a && t.b === b) || (t.a === b && t.b === a))
   }
 
+  // ---- 贴合 ----
+  function contactIdx() {
+    if (contactIndex) return contactIndex
+    const keys = new Set()
+    const adj = new Map()
+    const link = (x, y) => { const l = adj.get(x); if (l) l.push(y); else adj.set(x, [y]) }
+    for (const [a, b] of contacts) { keys.add(pairKey(a, b)); link(a, b); link(b, a) }
+    // 连通分量一次算好：id → 这一团（排好序的成员数组，同一团共用同一个数组）；竞争抑制里会反复问
+    const comp = new Map()
+    for (const start of adj.keys()) {
+      if (comp.has(start)) continue
+      const members = [start]
+      comp.set(start, members)
+      for (let i = 0; i < members.length; i++) {
+        for (const o of adj.get(members[i])) if (!comp.has(o)) { comp.set(o, members); members.push(o) }
+      }
+      members.sort()
+    }
+    contactIndex = { keys, adj, comp }
+    return contactIndex
+  }
+  /** 两个神经元贴在一起吗。 */
+  function touching(a, b) { return contactIdx().keys.has(pairKey(a, b)) }
+  function addContact(a, b) {
+    if (a === b || touching(a, b)) return false
+    contacts.push([a, b])
+    contactIndex = null
+    return true
+  }
+  function dropContactsOf(id) {
+    const before = contacts.length
+    contacts = contacts.filter(([a, b]) => a !== id && b !== id)
+    if (contacts.length !== before) contactIndex = null
+  }
+  /** 贴成一片的这一团（含自己），按编号排；没贴着谁就只有自己。 */
+  function group(id) {
+    const g = contactIdx().comp.get(id)
+    return g ? [...g] : [id]
+  }
+  /** 两个是不是在同一团里（竞争时互为对手）。 */
+  function sameGroup(a, b) {
+    if (a === b) return false
+    const { comp } = contactIdx()
+    const g = comp.get(a)
+    return !!g && g === comp.get(b)
+  }
+  /** 有没有连着东西：亮着的隧道，或贴着别的。没有任何连接的神经元褪得快、算新奇。 */
+  function linkedNow(id) {
+    if (contactIdx().adj.has(id)) return true
+    return tunnels.some((t) => !t.dormant && (t.a === id || t.b === id))
+  }
+
   // ---- 植入（建节点+初始隧道）----
   // emotion：{name,value} 当时带的情绪（对应 fragment.emotion，回放按情绪强度挑；杏仁核据此调稳定度）
   // practice：想记牢的意图（睡觉时优先回放）
   // origin：user/self/image（巩固时去哪块皮层）；kind/skill/semantic：加工出来的东西直接在加工它的地方
-  function plant(text, { id, at = now(), emotion = null, practice = false, origin = 'user', kind = null, skill = false, semantic = false, important = false } = {}) {
-    const nid = id || `m_${nodes.length}`
-    const m = {
-      id: nid, text, keep: 0.5, lastActive: at, origin, at,
-      vigor: 1, vigorAt: at, lastUsed: at, recalls: 0, replays: 0, practiceDays: 0,
-    }
-    if (kind) m.kind = kind
-    if (skill) m.skill = true
-    if (semantic) m.semantic = true
-    if (emotion && emotion.name) m.emotion = { name: emotion.name, value: Number(emotion.value) || 0 }
-    if (practice) m.practice = true
-    m.stability = initialStability(m.emotion, important)
-    m.region = regionFor(m)
-    // 和谁连（不连沉默的旧份）
+  // 内容褪光三层（对齐虚穹枢 FADE）：detail 褪到 blur 只剩要旨；gist 慢 gistSlower 倍，
+  // 褪到 impression 只剩印象，褪到 gone 才算忘（变空壳）。
+  const FADE_BLUR = 0.5
+  const FADE_IMPRESSION = 0.2
+  const FADE_GONE = 0.05
+  const FADE_GIST_SLOWER = 2
+
+  /** 大意（对齐虚穹枢 gistOf）：压缩到约 6 成，细节丢掉。 */
+  function gistOf(text) {
+    const chars = Array.from(String(text))
+    if (chars.length <= 8) return String(text)
+    const limit = Math.max(1, Math.ceil(chars.length * 0.6))
+    return `${chars.slice(0, limit).join('')}…`
+  }
+
+  /** 印象（对齐虚穹枢 impressionOf）：只剩「好像和「开头」有关」。 */
+  function impressionOf(text) {
+    const key = Array.from(String(text)).slice(0, 8).join('')
+    return `好像和「${key}」有关`
+  }
+
+  /** 空壳复用（对齐虚穹枢 _vessel）：同脑区里，旧隧道都暗了的空壳，优先和附近连得多的那个。 */
+  function findShell(region, near) {
+    // 空壳的旧隧道还亮着的不能用：装进新东西会和旧的连接混在一起
+    const lit = new Set()
+    for (const t of tunnels) if (!t.dormant) { lit.add(t.a); lit.add(t.b) }
+    const shells = nodes.filter((m) => m.shell && m.region === region && !lit.has(m.id))
+    if (!shells.length) return null
+    const nearSet = new Set(near.map((o) => o.id))
+    const ties = (m) => tunnels.filter((t) => (t.a === m.id && nearSet.has(t.b)) || (t.b === m.id && nearSet.has(t.a))).length
+    return shells.sort((a, b) => ties(b) - ties(a) || (a.emptiedAt || 0) - (b.emptiedAt || 0))[0]
+  }
+
+  /** 把新内容装进空壳：重置可变字段，保留节点 id（神经元不消失）。返回装进去的节点和它以前装过什么。 */
+  function reuseShell(shell, text, opts) {
+    const { at, emotion, practice, origin, kind, skill, semantic, important } = opts
+    const was = shell.was
+    shell.text = text
+    shell.keep = 1
+    shell.gistKeep = 1
+    shell.stage = 0
+    shell.lastActive = at
+    shell.origin = origin
+    shell.vigor = 1
+    shell.vigorAt = at
+    shell.lastUsed = at
+    shell.recalls = 0
+    shell.replays = 0
+    shell.practiceDays = 0
+    shell.shell = false
+    delete shell.was
+    delete shell.emptiedAt
+    delete shell.raw
+    delete shell.kind
+    delete shell.skill
+    delete shell.semantic
+    delete shell.practice
+    delete shell.emotion
+    if (kind) shell.kind = kind
+    if (skill) shell.skill = true
+    if (semantic) shell.semantic = true
+    if (practice) shell.practice = true
+    if (emotion && emotion.name) shell.emotion = { name: emotion.name, value: Number(emotion.value) || 0 }
+    shell.stability = initialStability(shell.emotion, important)
+    shell.region = regionFor(shell)
+    return { shell, was }
+  }
+
+  // joinAt：亲和度到这个程度就贴着长（默认 RULES.joinAt；惊让它更容易长出新球，调用方给）
+  function plant(text, { id, at = now(), emotion = null, practice = false, origin = 'user', kind = null, skill = false, semantic = false, important = false, joinAt = RULES.joinAt } = {}) {
+    const opts = { id, at, emotion, practice, origin, kind, skill, semantic, important }
+    const region = regionFor({ text, origin, kind, skill, semantic })
+    // 和谁连（不连沉默的旧份、也不连空壳）：最像的排前面
     const near = []
+    const affOf = new Map()
     for (const other of nodes) {
-      if (other.id === nid || other.copyOf) continue
-      if (affinityScore(text, other.text) >= RULES.linkAt) near.push(other)
-    }
-    bornRegion(m.region, near.map((o) => o.id))
-    nodes.push(m)
-    for (const other of near) {
+      if (other.copyOf || other.shell) continue
       const aff = affinityScore(text, other.text)
+      if (aff >= RULES.linkAt) { near.push(other); affOf.set(other.id, aff) }
+    }
+    near.sort((x, y) => affOf.get(y.id) - affOf.get(x.id))
+    // 空壳复用：同脑区有可用的空壳就装进去，没有才长新的
+    let m = null
+    const shell = findShell(region, near)
+    if (shell) {
+      m = reuseShell(shell, text, opts).shell
+    } else {
+      const nid = id || `m_${nodes.length}`
+      m = {
+        id: nid, text, keep: 1, gistKeep: 1, stage: 0, lastActive: at, origin, at,
+        vigor: 1, vigorAt: at, lastUsed: at, recalls: 0, replays: 0, practiceDays: 0,
+      }
+      if (kind) m.kind = kind
+      if (skill) m.skill = true
+      if (semantic) m.semantic = true
+      if (emotion && emotion.name) m.emotion = { name: emotion.name, value: Number(emotion.value) || 0 }
+      if (practice) m.practice = true
+      m.stability = initialStability(m.emotion, important)
+      m.region = region
+      bornRegion(m.region, near.map((o) => o.id))
+      nodes.push(m)
+    }
+    // 太像的（亲和度 ≥ joinAt）：贴着它长出来，聚成集群——不长隧道（激活靠贴合直接传）。
+    // 不然几百条相似的话会互相连成满网：n 条记忆 n²/2 条隧道。
+    const best = near.find((o) => o.id !== m.id)
+    if (best && affOf.get(best.id) >= joinAt) {          // joinAt 大于 1 就永远不贴着长（测试里用）
+      addContact(best.id, m.id)
+      return m
+    }
+    // 连隧道（复用空壳也重连；跳过已存在的一对，避免和旧隧道重复）。一个神经元最多伸出 SPROUT_C.links 条，最像的优先
+    let grown = 0
+    for (const other of near) {
+      if (grown >= SPROUT_C.links) break
+      if (other.id === m.id) continue
+      if (touching(m.id, other.id)) continue
+      const exists = tunnels.some((t) => (t.a === m.id && t.b === other.id) || (t.b === m.id && t.a === other.id))
+      if (exists) continue
+      grown++
+      const aff = affOf.get(other.id)
       tunnels.push({
-        a: nid, b: other.id,
+        a: m.id, b: other.id,
         length: round(clamp(affinityToLength(aff))),
         width: RULES.minScale,
         uses: 0, dormant: false, dir: 0,
@@ -253,7 +425,7 @@ export function createTunnel({ now = Date.now, timezone = null } = {}) {
   // ---- 想起 ----
   function recall(query, { at = now(), boost = 0.1 } = {}) {
     const q = String(query || '')
-    const seeds = nodes.filter((m) => q && !m.copyOf && m.text.includes(q))
+    const seeds = nodes.filter((m) => q && !m.copyOf && !m.shell && m.text.includes(q))
     for (const m of seeds) {
       m.keep = Math.min(1, m.keep + boost)
       excite(m, at)
@@ -340,7 +512,7 @@ export function createTunnel({ now = Date.now, timezone = null } = {}) {
   function _grow(a, b, length, width, how = 'sprout', from = a) {
     const old = getTunnel(a, b)
     if (old && old.dormant) return _revive(old, from, length, width)
-    if (a === b || old) return null
+    if (a === b || old || touching(a, b)) return null
     const nowMs = now()
     const growMs = TUNNEL_C.growMs[how] || TUNNEL_C.growMs.sprout
     const t = {
@@ -385,7 +557,7 @@ export function createTunnel({ now = Date.now, timezone = null } = {}) {
     let frontier = [...activeMap.keys()]
     const nowMs = now()
     const regionById = new Map(nodes.map((n) => [n.id, n.region]))
-    const adj = buildAdjacency(tunnels, nowMs, (id) => regionById.get(id))
+    const adj = buildAdjacency(tunnels, nowMs, (id) => regionById.get(id), contacts)
     const maxHops = dream ? SURFACE_C.maxHops + 2 : SURFACE_C.maxHops
     for (let hop = 1; hop <= maxHops && frontier.length; hop++) {
       const next = new Set()
@@ -491,6 +663,29 @@ export function createTunnel({ now = Date.now, timezone = null } = {}) {
     return touched
   }
 
+  /**
+   * 贴合（对齐 _strengthen 里的「贴合」）：隧道被用到又短又宽，两头就贴在了一起，隧道并成一次贴合。
+   * 悲让贴合更容易（pull = 此刻的悲 0~1：阈值放宽）。试探的、沉睡的、还没长通的不算。
+   * 放在周期性的 fade 里做，不放在 _use 里：_use 在遍历 tunnels 的循环里被调用，里面删隧道会跳过相邻的一条。
+   * 返回这次贴合了几对。
+   */
+  function bond() {
+    const p = Math.max(0, Math.min(1, Number(pull()) || 0))
+    const nowMs = now()
+    const merged = []
+    for (const t of tunnels) {
+      if (t.dormant || t.tentative) continue
+      if (reachOf(t, nowMs) < 1) continue
+      if (t.length <= RULES.contactLength + 1.5 * p && t.width >= RULES.contactWidth - 2 * p) merged.push(t)
+    }
+    for (const t of merged) {
+      const i = tunnels.indexOf(t)
+      if (i >= 0) tunnels.splice(i, 1)
+      addContact(t.a, t.b)
+    }
+    return merged.length
+  }
+
   // ---- 褪色（以 _age 替换旧的简单衰减）----
   function fade(dtMin, { at = now() } = {}) {
     const hours = dtMin / 60
@@ -499,10 +694,33 @@ export function createTunnel({ now = Date.now, timezone = null } = {}) {
     // 节点：稳定度越高褪得越慢（杏仁核给要紧的事打的标记）；没有任何连接的褪得快；职责变了留在原处的那份褪得更快
     const linked = new Set()
     for (const t of tunnels) if (!t.dormant) { linked.add(t.a); linked.add(t.b) }
+    for (const [a, b] of contacts) { linked.add(a); linked.add(b) }
     for (const m of nodes) {
       const speed = (linked.has(m.id) ? 1 : ISOLATED.speed) * (m.copyOf ? REGION.copyFade : 1)
       const halfDays = RULES.fadeDays * ((m.stability ?? STAB.stability) / STAB.stability) / speed
       m.keep = Math.max(0.05, m.keep * Math.pow(0.5, days / halfDays))
+      // 要旨（gist）比细节（detail=keep）慢 gistSlower 倍：两套保留度并行褪。
+      // 视觉细节褪得快（VISUAL.detailFaster），但鲢汐没有单独视觉层，这里用统一速度。
+      if (m.gistKeep === undefined) m.gistKeep = m.keep
+      m.gistKeep = Math.max(0.05, m.gistKeep * Math.pow(0.5, days / (halfDays * FADE_GIST_SLOWER)))
+      // 三层褪光（对齐虚穹枢 _fadeFragments）：gist 褪到 gone → 空壳；gist 褪到 impression → 印象；
+      // detail 褪到 blur → 要旨。神经元不消失，留作空壳复用。
+      if (!m.shell && !m.copyOf) {
+        if (m.gistKeep <= FADE_GONE) {
+          m.shell = true
+          m.was = m.raw || m.text
+          m.emptiedAt = at
+          m.text = '（空壳）'
+          dropContactsOf(m.id)          // 内容没了就不再「贴着」谁（装进新东西时不带着旧的贴合）
+        } else {
+          const stage = m.gistKeep < FADE_IMPRESSION ? 2 : m.keep < FADE_BLUR ? 1 : 0
+          if (stage > (m.stage || 0)) {
+            m.raw = m.raw || m.text
+            m.text = stage === 2 ? impressionOf(m.text) : gistOf(m.text)
+            m.stage = stage
+          }
+        }
+      }
     }
 
     // 隧道：用 _age 替换原来的简单闲置衰减
@@ -519,7 +737,9 @@ export function createTunnel({ now = Date.now, timezone = null } = {}) {
       const idx = tunnels.indexOf(t)
       if (idx >= 0) tunnels.splice(idx, 1)
     }
-    return nodes.filter((m) => m.keep > 0.05)
+    bond()
+    // 空壳保留在 nodes 里供复用，但不浮现（surface/recall 靠 !m.shell 排除）
+    return nodes.filter((m) => !m.shell)
   }
 
   /**
@@ -623,7 +843,8 @@ export function createTunnel({ now = Date.now, timezone = null } = {}) {
    * 完整节点文本随记忆增长，每秒推一次不现实；要全量用 snapshot()。
    */
   function summary({ hot = 8, at = now() } = {}) {
-    const live = nodes.filter((n) => !n.copyOf)
+    // 空壳不算「活着的内容」：它不浮现、不参与热榜，但节点还在（可复用）
+    const live = nodes.filter((n) => !n.copyOf && !n.shell)
     const top = [...live]
       .map((n) => ({ n, v: vigorOf(n, at) * (0.3 + n.keep) }))
       .sort((a, b) => b.v - a.v)
@@ -634,9 +855,11 @@ export function createTunnel({ now = Date.now, timezone = null } = {}) {
       }))
     return {
       nodes: live.length,
-      silent: nodes.length - live.length,
+      silent: nodes.filter((n) => n.copyOf).length,
+      shells: nodes.filter((n) => n.shell).length,
       tunnels: tunnels.filter((t) => !t.dormant).length,
       dormant: tunnels.filter((t) => t.dormant).length,
+      contacts: contacts.length,
       regions: regionsView(at),
       development: JSON.parse(JSON.stringify(development.regions)),
       hot: top,
@@ -645,7 +868,7 @@ export function createTunnel({ now = Date.now, timezone = null } = {}) {
 
   /** 完整状态（崩溃恢复用）：节点、隧道、脑区发育、最近兴奋的先后。深拷贝，和运行中的对象不共享引用。 */
   function state() {
-    return JSON.parse(JSON.stringify({ nodes, tunnels, development: development.regions, firing }))
+    return JSON.parse(JSON.stringify({ nodes, tunnels, contacts, development: development.regions, firing }))
   }
 
   /** 恢复。坏数据不崩：缺字段的节点/隧道丢掉，天生的脑区补回来。 */
@@ -654,6 +877,19 @@ export function createTunnel({ now = Date.now, timezone = null } = {}) {
     nodes = s.nodes.filter((n) => n && typeof n.id === 'string' && typeof n.text === 'string')
     const ids = new Set(nodes.map((n) => n.id))
     tunnels = s.tunnels.filter((t) => t && ids.has(t.a) && ids.has(t.b) && Number.isFinite(t.length) && Number.isFinite(t.width))
+    // 贴合：两头都得是已知节点、不能自己贴自己、不重复；老快照没有这个字段就是没有
+    const seenPairs = new Set()
+    contacts = []
+    for (const c of Array.isArray(s.contacts) ? s.contacts : []) {
+      if (!Array.isArray(c) || c.length !== 2) continue
+      const [a, b] = c
+      if (typeof a !== 'string' || typeof b !== 'string' || a === b || !ids.has(a) || !ids.has(b)) continue
+      const k = pairKey(a, b)
+      if (seenPairs.has(k)) continue
+      seenPairs.add(k)
+      contacts.push([a, b])
+    }
+    contactIndex = null
     for (const k of Object.keys(development.regions)) delete development.regions[k]
     Object.assign(development.regions, s.development && typeof s.development === 'object' ? s.development : {})
     innateRegions()                      // 天生的原型区一定在
@@ -670,10 +906,15 @@ export function createTunnel({ now = Date.now, timezone = null } = {}) {
         vigor: Math.round(vigorOf(m) * 100) / 100, stability: m.stability,
         emotion: m.emotion ? { ...m.emotion } : null,
         replays: m.replays || 0, practiceDays: m.practiceDays || 0,
+        // 三层褪光（对齐虚穹枢）：0 完整 / 1 只剩要旨 / 2 只剩印象；空壳不浮现但可以复用
+        stage: m.stage || 0,
+        shell: !!m.shell,
+        was: m.was || null,
       })),
       tunnels: tunnels.filter((t) => !t.dormant).map((t) => ({
         a: t.a, b: t.b, length: t.length, width: t.width, uses: t.uses, dir: t.dir,
       })),
+      contacts: contacts.map(([a, b]) => [a, b]),
       regions: regionsView(),
       development: JSON.parse(JSON.stringify(development.regions)),
     }
@@ -686,6 +927,7 @@ export function createTunnel({ now = Date.now, timezone = null } = {}) {
     transmit,
     edge: getTunnel,
     node: getNode,
+    touching, group, sameGroup, linked: linkedNow, bond, attach: addContact,
     clearUsed, capture, fadeAffect,
     excite, energize, vigorOf, recollect, onRecollect, consolidation, move, relocate, regionsView, bornRegion,
     get development() { return development },
@@ -695,6 +937,7 @@ export function createTunnel({ now = Date.now, timezone = null } = {}) {
     _spread_map,
     // 状态访问（供 sleep 回放遍历）
     get tunnels() { return tunnels },
+    get contacts() { return contacts },
     get nodes() { return nodes },
     get usedTunnels() { return usedTunnels },
   }

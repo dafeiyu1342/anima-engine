@@ -32,7 +32,7 @@ node scripts/bump-version.mjs 0.3.0     # 一次改全
    git tag -a vX.Y.Z -m "vX.Y.Z"
    git push && git push --tags
    ```
-6. 需要源码包时：`git archive --format=tar.gz --prefix=anima-engine-X.Y.Z/ -o anima-engine-X.Y.Z.tar.gz vX.Y.Z`。
+6. 需要源码包时：`git archive --format=tar.gz --prefix=lianxi-X.Y.Z/ -o lianxi-X.Y.Z.tar.gz vX.Y.Z`。
 
 ## 提交前的敏感信息检查
 

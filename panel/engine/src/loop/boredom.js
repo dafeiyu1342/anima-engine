@@ -1,0 +1,64 @@
+// src/loop/boredom.js
+// 无聊 —— 内循环的「没事找事」驱动（对齐虚穹枢 boredom.js 语义）。
+//
+// 机制：
+//   - engagement（被抓住的程度 0~1）：舞台上有事做 / 有新鲜事 → 高，不无聊
+//   - 无聊：没被抓住就涨（每小时 +perHour），被抓住就退（reliefHalfMin 退一半）
+//   - 到 wantAt → 生出欲望「找点新鲜的」
+//   - 到顶 → 让占着舞台的那件事惯性打折（注意力松动）
+//
+// 这是她「闲着没事会自己找事做」的来源，让 urge 真正活起来。
+
+const BORED = {
+  engagedAt: 0.35,    // 被抓住到这个程度就不无聊
+  perHour: 0.5,       // 完全没被抓住时，一小时长这么多
+  reliefHalfMin: 5,   // 被抓住之后，无聊这么多分钟退一半
+  wantAt: 0.3,        // 无聊到这个程度，开始想找点新鲜的
+  want: '找点新鲜的',
+}
+
+export function createBoredom({ now = Date.now, emotion = null } = {}) {
+  let bored = 0          // 无聊程度 0~1
+  let lastStepAt = now() // 上一次步进时间
+
+  // 被抓住的程度：由外部喂（舞台有事/新刺激/多巴胺）
+  let engagement = 0
+
+  function setEngagement(v) {
+    engagement = Math.max(0, Math.min(1, Number(v) || 0))
+  }
+
+  // 时间走一步：没被抓住就涨，被抓住就退
+  function tick({ asleep = false } = {}) {
+    const t = now()
+    const gapMin = (t - lastStepAt) / 60e3
+    lastStepAt = t
+    if (asleep || gapMin <= 0) return bored
+    // 正常累计真实时间（隔太久也算，只是我们按真实小时数涨）
+    const hours = gapMin / 60
+
+    if (engagement < BORED.engagedAt) {
+      // 没被抓住 → 无聊涨
+      bored = Math.min(1, bored + BORED.perHour * (1 - engagement / BORED.engagedAt) * hours)
+    } else {
+      // 被抓住 → 无聊退（reliefHalfMin 退一半）
+      bored = bored * Math.pow(0.5, gapMin / BORED.reliefHalfMin)
+    }
+    return bored
+  }
+
+  // 无聊到阈值 → 想找点新鲜的
+  function wantsNovelty() {
+    return bored >= BORED.wantAt
+  }
+
+  function level() {
+    return bored
+  }
+
+  function snapshot() {
+    return { bored, engagement, wantsNovelty: wantsNovelty() }
+  }
+
+  return { tick, setEngagement, wantsNovelty, level, snapshot }
+}

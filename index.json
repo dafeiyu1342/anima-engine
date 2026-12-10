@@ -1,12 +1,12 @@
 {
   "format": 1,
   "title": {
-    "en": "Anima",
-    "zh": "Anima 插件"
+    "en": "Lianxi",
+    "zh": "鲢汐"
   },
   "description": {
-    "en": "Plugins from the Anima companion engine project.",
-    "zh": "Anima 伴侣引擎项目发布的插件。"
+    "en": "Plugins from the Lianxi (鲢汐) companion engine project.",
+    "zh": "鲢汐（Lianxi）伴侣引擎项目发布的插件。"
   },
   "metadata": {
     "categories": {
@@ -29,20 +29,20 @@
   },
   "plugins": [
     {
-      "name": "@local/anima-panel",
+      "name": "@local/lianxi-panel",
       "title": {
-        "en": "Lianxi Engine",
-        "zh": "鲢汐引擎"
+        "en": "Lianxi",
+        "zh": "鲢汐"
       },
       "description": {
-        "en": "A visualization panel for the Anima engine: two sibling sidebar entries, Status and Settings.",
-        "zh": "伴侣引擎的可视化面板：侧边栏里两个平级入口——状态和设置。"
+        "en": "Sidebar panel for the Lianxi companion brain in DeepSeek Harness. Three sibling entries — Status (live 13-dimension emotion, body clock, memory regions, neurochemistry, self model), Settings (feature switches, budgets, drawing/search, keys), and Assistant (an off-by-default executor that drains automation tasks out of the attention queue). The engine is bundled inside, so a market install runs on its own; embedding and real LLM/drawing/search APIs are optional and fail open.",
+        "zh": "鲢汐伴侣大脑的 DeepSeek Harness 侧边栏面板。三个平级入口——状态（实时看 13 维情绪、身体时钟、记忆脑区、神经化学、自我模型）、设置（功能开关、时段预算、画图/搜索、密钥）、小助手（默认关的执行体，把自动化任务从注意力队列里分流出去）。引擎内嵌在面板包里，市场装上即用；嵌入模型与真实的大模型/画图/搜索 API 都是可选项，缺失时自动降级。"
       },
       "icon": "panel/icon.svg",
       "author": "dafeiyu1342",
-      "homepage": "https://github.com/dafeiyu1342/anima-engine",
+      "homepage": "https://github.com/dafeiyu1342/lianxi",
       "repository": {
-        "url": "https://github.com/dafeiyu1342/anima-engine",
+        "url": "https://github.com/dafeiyu1342/lianxi",
         "directory": "panel"
       },
       "metadata": {
@@ -51,19 +51,21 @@
           "preview"
         ],
         "keywords": [
-          "anima",
+          "lianxi",
+          "companion",
+          "memory",
+          "emotion",
           "panel",
-          "sidebar",
-          "companion"
+          "sidebar"
         ]
       },
       "versions": [
         {
-          "version": "0.2.3",
-          "publishTimestamp": 1796608161,
+          "version": "1.2.0",
+          "publishTimestamp": 1796927754,
           "source": {
             "type": "git",
-            "url": "https://github.com/dafeiyu1342/anima-engine",
+            "url": "https://github.com/dafeiyu1342/lianxi",
             "commit": "ce74331b0bf6d063fdcb5077b8a0edb204059b33",
             "path": "panel"
           },

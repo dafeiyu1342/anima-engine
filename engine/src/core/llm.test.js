@@ -18,13 +18,17 @@ test('LLM：可注入 provider', async () => {
   assert.equal(r.text, '回复:测试')
 })
 
-test('LLM：预算闸——超过每日上限后 fail-open（不阻断，告警）', async () => {
-  const llm = createLLM({ dailyLimit: 2 })
+test('LLM：预算闸——超过每日上限后 fail-closed（闸满了就不调 provider）', async () => {
+  // 规格 v1.3 Q2 明确要 fail-closed：旧注释写的「fail-open，让上层自己降级」是自欺——
+  // 闸满了还照调，预算就是摆设。
+  let called = 0
+  const llm = createLLM({ dailyLimit: 2, provider: async () => { called++; return 'ok' } })
   await llm.call('a')
   await llm.call('b')
   const r = await llm.call('c')
   assert.equal(r.ok, false)
   assert.equal(r.reason, 'budget_exceeded')
+  assert.equal(called, 2, '超预算那一次根本没调 provider')
   assert.equal(llm.usage().remaining, 0)
 })
 
@@ -34,4 +38,123 @@ test('LLM：预算每日重置', async () => {
   assert.equal(llm.usage().remaining, 0)
   // 模拟跨天（直接改内部 day 不现实，验证 usage 结构即可）
   assert.ok('day' in llm.usage() && 'limit' in llm.usage())
+})
+
+// ---------- 规格 v1.3 Q2：三独立闸 + 落库不清零 ----------
+
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { openStore } from './store.js'
+import { LLM_GATES, DEFAULT_LIMITS } from './llm.js'
+
+// 注意必须 await：fn 是 async 的，直接 return 会在 promise 还没跑完时就把临时目录删掉
+async function withStore(fn) {
+  const dir = mkdtempSync(join(tmpdir(), 'lianxi-llm-'))
+  const store = openStore(dir)
+  try { return await fn(store, dir) } finally { rmSync(dir, { recursive: true, force: true }) }
+}
+
+test('三闸独立：日常用光了不影响睡眠和小助手（规格 Q2：三个独立闸）', async () => {
+  await withStore(async (store) => {
+    const llm = createLLM({ limits: { daily: 2, sleep: 3, assistant: 2 }, store })
+    const r1 = await llm.call('a', { gate: 'daily' })
+    const r2 = await llm.call('b', { gate: 'daily' })
+    assert.equal(r1.ok && r2.ok, true)
+    assert.equal((await llm.call('c', { gate: 'daily' })).ok, false, '日常闸满了')
+    assert.equal((await llm.call('d', { gate: 'sleep' })).ok, true, '睡眠闸不受影响')
+    assert.equal((await llm.call('e', { gate: 'assistant' })).ok, true, '小助手闸不受影响')
+    const u = llm.usage()
+    assert.deepEqual(Object.keys(u.gates).sort(), [...LLM_GATES].sort())
+    assert.equal(u.gates.daily.used, 2)
+    assert.equal(u.gates.sleep.used, 1)
+    assert.equal(u.gates.assistant.used, 1)
+  })
+})
+
+test('落库不清零：换一个进程（新实例）读回当天已用额度（规格 Q2）', async () => {
+  await withStore(async (store) => {
+    const a = createLLM({ limits: { daily: 3 }, store })
+    await a.call('x'); await a.call('y')
+    assert.equal(a.usage().gates.daily.used, 2)
+
+    // 模拟重启：同一个库、新实例
+    const b = createLLM({ limits: { daily: 3 }, store })
+    assert.equal(b.usage().gates.daily.used, 0, '还没 hydrate 时内存是空的')
+    b.hydrate()
+    assert.equal(b.usage().gates.daily.used, 2, 'hydrate 之后接着用当天额度，不清零')
+    assert.equal((await b.call('z')).ok, true, '第 3 次还允许')
+    assert.equal((await b.call('w')).ok, false, '第 4 次超了')
+  })
+})
+
+test('落库：三个闸分别记，互不串（meta key 带闸名和日期）', async () => {
+  await withStore(async (store) => {
+    const llm = createLLM({ limits: { daily: 5, sleep: 5, assistant: 5 }, store })
+    await llm.call('a', { gate: 'daily' })
+    await llm.call('b', { gate: 'sleep' })
+    await llm.call('c', { gate: 'sleep' })
+    const rows = store.prepare("SELECT key, value FROM meta WHERE key LIKE 'llm:%' ORDER BY key").all()
+    const byKey = Object.fromEntries(rows.map((r) => [r.key, Number(r.value)]))
+    const dailyKey = Object.keys(byKey).find((k) => k.startsWith('llm:daily:'))
+    const sleepKey = Object.keys(byKey).find((k) => k.startsWith('llm:sleep:'))
+    assert.equal(byKey[dailyKey], 1)
+    assert.equal(byKey[sleepKey], 2, '睡眠闸记了 2 次')
+    assert.ok(dailyKey.endsWith(llm.usage().day), 'key 里带当天日期，跨天自然分开')
+  })
+})
+
+test('闸值 0 = 不限（小助手 0~200，0 表示不限）', async () => {
+  await withStore(async (store) => {
+    const llm = createLLM({ limits: { daily: 1, assistant: 0 }, store })
+    for (let i = 0; i < 20; i++) assert.equal((await llm.call(`a${i}`, { gate: 'assistant' })).ok, true, `第 ${i + 1} 次仍放行`)
+    assert.equal(llm.usage().gates.assistant.unlimited, true)
+    assert.equal(llm.usage().gates.assistant.remaining, null, '不限的闸没有「还剩多少」')
+    assert.equal((await llm.call('x', { gate: 'daily' })).ok, true)
+    assert.equal((await llm.call('y', { gate: 'daily' })).ok, false, '别的闸照常封顶')
+  })
+})
+
+test('跨天重置：日期变了从 0 开始（旧的一天留在库里不删）', async () => {
+  await withStore(async (store) => {
+    const t = { now: new Date('2026-12-09T04:00:00Z').getTime() }
+    const llm = createLLM({ limits: { daily: 2 }, store, now: () => t.now })
+    await llm.call('a'); await llm.call('b')
+    assert.equal((await llm.call('c')).ok, false, '当天满了')
+    t.now = new Date('2026-12-10T04:00:00Z').getTime()     // 过了一天
+    assert.equal((await llm.call('d')).ok, true, '新的一天重新开始')
+    assert.equal(llm.usage().gates.daily.used, 1)
+    const rows = store.prepare("SELECT key FROM meta WHERE key LIKE 'llm:daily:%'").all()
+    assert.equal(rows.length, 2, '前一天那条还在（不删历史）')
+  })
+})
+
+test('fail-closed 只卡模型调用：闸满了纯计算照样跑，不抛错', async () => {
+  await withStore(async (store) => {
+    const llm = createLLM({ limits: { daily: 1 }, store })
+    await llm.call('a')
+    const r = await llm.call('b')
+    assert.deepEqual({ ok: r.ok, reason: r.reason }, { ok: false, reason: 'budget_exceeded' })
+    assert.equal(r.gate, 'daily', '告诉调用方是哪个闸拦的')
+    assert.equal(typeof llm.checkBudget('daily'), 'boolean', '检查预算本身不抛错')
+    assert.equal(llm.checkBudget('daily'), false)
+  })
+})
+
+test('闸名写错要立刻报错，不能静默当作日常闸', () => {
+  const llm = createLLM()
+  assert.throws(() => llm.checkBudget('chat'), /未知的预算闸/)
+  assert.equal(LLM_GATES.length, 3)
+  assert.deepEqual(LLM_GATES, ['daily', 'sleep', 'assistant'])
+  assert.deepEqual(DEFAULT_LIMITS, { daily: 30, sleep: 10, assistant: 200 })
+})
+
+test('usage 保留旧字段（面板在用），同时给三闸明细和最紧的那个', () => {
+  const llm = createLLM({ limits: { daily: 30, sleep: 10, assistant: 5 } })
+  const u = llm.usage()
+  assert.equal(u.limit, 30, '旧字段 limit = 日常闸')
+  assert.equal(u.used, 0)
+  assert.equal(u.remaining, 30)
+  assert.equal(u.tightest, 5, '最紧的是小助手（还剩 5）')
+  assert.equal(u.persisted, false, '没给 store：内存版')
 })

@@ -1,0 +1,120 @@
+// src/emotion/judge.test.js
+// 情绪来源升级为模型（规格 2.5）：一句话进来，先问模型「这话让她有什么感受」，
+// 模型说得出来就用它，说不出来（没接 / 超时 / 乱写）就退回规则版。
+//
+// 这里要证明的都是「不许自欺」那几条：
+//   · 模型给了判定 → 用它，规则版整个不跑（哪怕规则版会读出别的）
+//   · 模型给了个不像样的东西 → 当没给，退回规则，不崩
+//   · 没有模型 → 不花一次调用，直接规则
+//   · 结果要能说清是谁判的（source / 面板上看得到）
+
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { buildJudgePrompt, parseJudgeReply, createJudge } from './judge.js'
+
+const REPLY = (obj) => '```json\n' + JSON.stringify(obj) + '\n```'
+
+test('提示词：带上这句话，并要求只回 JSON；情绪名用中文维度名', () => {
+  const p = buildJudgePrompt('你是不是讨厌我')
+  assert.ok(p.includes('你是不是讨厌我'))
+  assert.match(p, /JSON/i)
+  assert.ok(p.includes('喜') && p.includes('悲'), '把可用的情绪名给出来，不然模型会自己造词')
+  assert.ok(p.includes('feelings') && p.includes('userFeels') && p.includes('about'))
+})
+
+test('提示词：有上下文时带上（上一句她说的话），没有就只是一句', () => {
+  const withCtx = buildJudgePrompt('你说呢', { context: [{ who: '她', text: '你是不是讨厌我' }] })
+  assert.ok(withCtx.includes('你是不是讨厌我'))
+  const plain = buildJudgePrompt('嗯', {})
+  assert.ok(!plain.includes('上一句'))
+})
+
+test('解析：干净的 JSON 直接认', () => {
+  const j = parseJudgeReply(JSON.stringify({ feelings: { 悲: 0.6 }, userFeels: { 怒: 0.4 }, about: '她在试探我还在不在意' }))
+  assert.equal(j.feelings.悲, 0.6)
+  assert.equal(j.userFeels.怒, 0.4)
+  assert.equal(j.about, '她在试探我还在不在意')
+  assert.equal(j.source, 'model')
+})
+
+test('解析：套在 ```json 里 / 前后有多余的话，也能掏出那个对象', () => {
+  for (const raw of [
+    REPLY({ feelings: { 喜: 0.3 } }),
+    `好的，判断如下：${JSON.stringify({ feelings: { 喜: 0.3 } })} 以上。`,
+    `  \n{"feelings":{"喜":0.3}}\n  `,
+  ]) {
+    const j = parseJudgeReply(raw)
+    assert.ok(j, raw.slice(0, 20))
+    assert.equal(j.feelings.喜, 0.3)
+  }
+})
+
+test('解析：认不出来的回复 → null（调用方据此退回规则版）', () => {
+  for (const raw of ['', '我不知道', '[]', '[1,2]', 'null', '{"feelings":"很多"}', null, undefined, 42]) {
+    assert.equal(parseJudgeReply(raw), null, String(raw))
+  }
+})
+
+test('解析：越界的数值 / 不认识的情绪名 / 超长的 about 都被收拾（不信任模型）', () => {
+  const j = parseJudgeReply(JSON.stringify({
+    feelings: { 喜: 99, 悲: -3, 不存在的情绪: 0.5, 惊: 0.2 },
+    about: 'x'.repeat(500),
+  }))
+  assert.equal(j.feelings.喜, 1, '夹到 0~1')
+  assert.equal(j.feelings.悲, undefined, '负值丢掉')
+  assert.equal(j.feelings.不存在的情绪, undefined, '不认识的情绪名丢掉')
+  assert.equal(j.feelings.惊, 0.2)
+  assert.ok(j.about.length <= 60)
+})
+
+test('judge：模型说得出来就用它，并说明是模型判的', async () => {
+  const calls = []
+  const judge = createJudge({
+    ask: async (prompt) => { calls.push(prompt); return REPLY({ feelings: { 悲: 0.5 }, about: '她在说反话' }) },
+  })
+  const j = await judge('你可真行啊')
+  assert.equal(j.source, 'model')
+  assert.equal(j.feelings.悲, 0.5)
+  assert.equal(calls.length, 1)
+})
+
+test('judge：模型回不来（抛错 / 超时）→ 返回 null，不抛给上层', async () => {
+  const judge = createJudge({ ask: async () => { throw new Error('stream idle timeout') } })
+  assert.equal(await judge('随便说点什么'), null)
+})
+
+test('judge：模型回了个废话 → 返回 null（退回规则版）', async () => {
+  const judge = createJudge({ ask: async () => '我觉得这句话有点复杂' })
+  assert.equal(await judge('嗯'), null)
+})
+
+test('judge：没有 ask（没接模型）→ 直接 null，一次都不调', async () => {
+  let called = 0
+  const judge = createJudge({ ask: null })
+  assert.equal(await judge('你好'), null)
+  assert.equal(called, 0)
+  const judge2 = createJudge({})
+  assert.equal(await judge2('你好'), null)
+})
+
+test('judge：同一句话连着问两次只调一次模型（节流），第二句不同的话照常问', async () => {
+  let n = 0
+  const judge = createJudge({
+    ask: async () => { n++; return REPLY({ feelings: { 喜: 0.2 }, about: '被夸了' }) },
+    now: () => 1_000_000,
+  })
+  await judge('你真好')
+  await judge('你真好')
+  assert.equal(n, 1, '同一句话没变，不用再问一遍')
+  await judge('你真好呀')
+  assert.equal(n, 2)
+})
+
+test('judge：空话 / 非文字不调模型', async () => {
+  let n = 0
+  const judge = createJudge({ ask: async () => { n++; return REPLY({ feelings: { 喜: 0.1 } }) } })
+  assert.equal(await judge(''), null)
+  assert.equal(await judge(null), null)
+  assert.equal(await judge('   '), null)
+  assert.equal(n, 0)
+})

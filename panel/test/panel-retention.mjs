@@ -8,8 +8,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import * as MiniReact from './mini-react.mjs'
+import { invokeJson } from './mock-http.mjs'
 
-const ENGINE_ROOT = process.argv[2] ?? join(import.meta.dirname, '..', '..', 'engine')
+const ENGINE_ROOT = process.argv[2] ?? join(import.meta.dirname, '..', 'engine')
 const PANEL_ROOT = join(import.meta.dirname, '..')
 
 let passed = 0
@@ -20,7 +21,7 @@ function check(name, condition, detail = '') {
 const settle = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms))
 
 // ---------- 真 Host + 真引擎 ----------
-const dataRoot = mkdtempSync(join(tmpdir(), 'anima-retention-panel-'))
+const dataRoot = mkdtempSync(join(tmpdir(), 'lianxi-retention-panel-'))
 const { apply } = await import(pathToFileURL(join(PANEL_ROOT, 'src/index.js')).href)
 const routes = new Map()
 await apply({
@@ -29,11 +30,12 @@ await apply({
   webServer: { register: (route) => { routes.set(route.path, route); return () => routes.delete(route.path) } },
 }, { engineRoot: ENGINE_ROOT, dataRoot })
 async function call(path, init) {
-  const response = await routes.get(path).resource(new Request(`http://127.0.0.1${path}`, init))
-  return { status: response.status, body: await response.json() }
+  const route = routes.get(path)
+  if (route === undefined) return { status: 404, body: { ok: false, reason: 'no-route' } }
+  return invokeJson(route, new Request(`http://127.0.0.1${path}`, init))
 }
 const post = (path, body) => call(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
-const configNow = async () => (await call('/api/anima/config')).body.config
+const configNow = async () => (await call('/api/lianxi/config')).body.config
 
 // ============ [1] Host：取值校验 ============
 console.log('\n[1] Host：日志清理的取值校验')
@@ -41,11 +43,11 @@ let cfg = await configNow()
 check('默认开启', cfg.retentionEnabled === true)
 check('默认保留天数', JSON.stringify(cfg.retentionDays) === JSON.stringify({ events: 30, evidence: 30, review: 90, audit: 180, contextual: 90 }), JSON.stringify(cfg.retentionDays))
 
-let r = await post('/api/anima/config', { patch: { retentionEnabled: false } })
+let r = await post('/api/lianxi/config', { patch: { retentionEnabled: false } })
 check('关掉定期清理 → 200', r.status === 200 && r.body.config.retentionEnabled === false)
-r = await post('/api/anima/config', { patch: { retentionEnabled: true, retentionDays: { events: 7, evidence: 0, review: 365, audit: 3650, contextual: 30 } } })
+r = await post('/api/lianxi/config', { patch: { retentionEnabled: true, retentionDays: { events: 7, evidence: 0, review: 365, audit: 3650, contextual: 30 } } })
 check('合法的保留天数（含 0 和 3650）→ 200 并写进去', r.status === 200 && r.body.config.retentionDays.evidence === 0 && r.body.config.retentionDays.audit === 3650, JSON.stringify(r.body).slice(0, 160))
-const live = await call('/api/anima/status')
+const live = await call('/api/lianxi/status')
 check('引擎立刻用上新设置（status.retention.days 变了）', live.body.status.retention.days.events === 7 && live.body.status.retention.days.evidence === 0, JSON.stringify(live.body.status.retention?.days))
 
 for (const [name, bad] of [
@@ -58,22 +60,22 @@ for (const [name, bad] of [
   ['未知类别', { snapshots: 5 }],
   ['原型污染式的键', { __proto__x: 5 }],
 ]) {
-  const reply = await post('/api/anima/config', { patch: { retentionDays: bad } })
+  const reply = await post('/api/lianxi/config', { patch: { retentionDays: bad } })
   check(`保留天数非法（${name}）→ 400`, reply.status === 400 && reply.body.reason === 'invalid-values', `${reply.status} ${JSON.stringify(reply.body).slice(0, 120)}`)
 }
 for (const [name, bad] of [['数组', [30]], ['字符串', '30'], ['null', null], ['数字', 30]]) {
-  const reply = await post('/api/anima/config', { patch: { retentionDays: bad } })
+  const reply = await post('/api/lianxi/config', { patch: { retentionDays: bad } })
   check(`保留天数不是对象（${name}）→ 400`, reply.status === 400, String(reply.status))
 }
-check('开关必须是布尔', (await post('/api/anima/config', { patch: { retentionEnabled: 'yes' } })).status === 400)
-check('未知类别的提示里列出可选项', (await post('/api/anima/config', { patch: { retentionDays: { x: 1 } } })).body.message.includes('events'))
+check('开关必须是布尔', (await post('/api/lianxi/config', { patch: { retentionEnabled: 'yes' } })).status === 400)
+check('未知类别的提示里列出可选项', (await post('/api/lianxi/config', { patch: { retentionDays: { x: 1 } } })).body.message.includes('events'))
 const before = (await configNow()).retentionDays
-const mixed = await post('/api/anima/config', { patch: { retentionDays: { events: 99999 }, dailyLimit: 55 } })
+const mixed = await post('/api/lianxi/config', { patch: { retentionDays: { events: 99999 }, dailyLimit: 55 } })
 check('一个非法值 → 整个 patch 不写（不半写）', mixed.status === 400 && (await configNow()).dailyLimit !== 55 && JSON.stringify((await configNow()).retentionDays) === JSON.stringify(before))
-check('部分对象也合法（缺的类别由引擎回退默认）', (await post('/api/anima/config', { patch: { retentionDays: { events: 10 } } })).status === 200)
-await post('/api/anima/config', { patch: { retentionDays: { events: 30, evidence: 30, review: 90, audit: 180, contextual: 90 } } })
+check('部分对象也合法（缺的类别由引擎回退默认）', (await post('/api/lianxi/config', { patch: { retentionDays: { events: 10 } } })).status === 200)
+await post('/api/lianxi/config', { patch: { retentionDays: { events: 30, evidence: 30, review: 90, audit: 180, contextual: 90 } } })
 
-const st = (await call('/api/anima/status')).body.status
+const st = (await call('/api/lianxi/status')).body.status
 check('status 带 retention：开关/天数/次数/体积/快照', st.retention && 'enabled' in st.retention && 'days' in st.retention && 'counts' in st.retention && 'bytes' in st.retention && 'snapshots' in st.retention, JSON.stringify(Object.keys(st.retention || {})))
 check('counts 覆盖 5 类', ['events', 'evidence', 'review', 'audit', 'contextual'].every((k) => typeof st.retention.counts[k] === 'number'))
 
@@ -96,8 +98,8 @@ const SettingsBody = slots.find((s) => s.options.key.endsWith('#settings')).comp
 globalThis.fetch = async (url, init) => {
   const route = routes.get(String(url))
   if (!route) return { json: async () => ({ ok: false, reason: 'no-route' }) }
-  const response = await route.resource(new Request(`http://127.0.0.1${url}`, init))
-  return { json: () => response.json() }
+  const { body } = await invokeJson(route, new Request(`http://127.0.0.1${url}`, init))
+  return { json: async () => body }
 }
 class FakeEventSource {
   static instances = []
@@ -132,22 +134,22 @@ function renderStatus(retention) {
 }
 const days = { events: 30, evidence: 0, review: 90, audit: 180, contextual: 90 }
 let html = renderStatus({ enabled: true, days, counts: { events: 12, evidence: 3, review: 5, audit: 1234, contextual: 77 }, bytes: 5 * 1024 * 1024 + 300000, snapshots: { count: 10, bytes: 2048 }, last: { at: Date.now() - 2 * 3600e3, total: 42, purged: { events: 42 } } })
-check('有「日志清理」折叠区块', html.includes('data-anima-fold="retention"'))
-check('头部显示已开启', /data-anima-fold="retention".{0,200}已开启/.test(html))
+check('有「日志清理」折叠区块', html.includes('data-lianxi-fold="retention"'))
+check('头部显示已开启', /data-lianxi-fold="retention".{0,200}已开启/.test(html))
 check('列出 5 类，各自现有多少条', ['事件流水', '因果证据（已消化）', '审核单（已裁决）', '审计链（压缩，不删）', '情景记录（已沉淀）'].every((n) => html.includes(n)) && html.includes('>1234<') && html.includes('>77<'))
 check('显示保留天数', html.includes('保留 30 天') && html.includes('保留 180 天'))
 check('天数 0 显示「永不清理」', html.includes('永不清理'))
-check('上次清理：几小时前 + 清了多少', /data-anima-retention-last.{0,300}2\.0 小时前.{0,40}清掉 42 条/.test(html), html.match(/data-anima-retention-last.{0,240}/)?.[0])
+check('上次清理：几小时前 + 清了多少', /data-lianxi-retention-last.{0,300}2\.0 小时前.{0,40}清掉 42 条/.test(html), html.match(/data-lianxi-retention-last.{0,240}/)?.[0])
 check('体积换算成 MB', html.includes('5.3 MB'))
 check('快照数量和体积', html.includes('10 · 2.0 KB'))
 html = renderStatus({ enabled: false, days, counts: { events: 0, evidence: 0, review: 0, audit: 0, contextual: 0 }, bytes: 900, snapshots: { count: 0, bytes: 0 }, last: null })
 check('从没跑过：显示「还没跑过」', html.includes('还没跑过'))
-check('关着：头部显示已关闭', /data-anima-fold="retention".{0,200}已关闭/.test(html))
+check('关着：头部显示已关闭', /data-lianxi-fold="retention".{0,200}已关闭/.test(html))
 check('体积小于 1 KB 显示 B', html.includes('900 B'))
 html = renderStatus({ enabled: true, days, counts: {}, bytes: 0, snapshots: { count: 0, bytes: 0 }, last: { at: Date.now() - 60e3, total: 0, purged: {} } })
 check('清了 0 条：显示「没有可清的」', html.includes('没有可清的'))
 html = renderStatus(undefined)
-check('老引擎（帧里没有 retention）不显示这一块、不崩', !html.includes('data-anima-fold="retention"') && html.includes('data-anima-status="ready"'))
+check('老引擎（帧里没有 retention）不显示这一块、不崩', !html.includes('data-lianxi-fold="retention"') && html.includes('data-lianxi-status="ready"'))
 
 console.log('\n[3] 设置页：日志清理')
 async function settingsTree() {
@@ -157,7 +159,7 @@ async function settingsTree() {
   }
   return MiniReact.renderToTree(SettingsBody, { t })
 }
-const group = (tree) => findNode(tree, (n) => n.props?.['data-anima-group'] === 'retention')
+const group = (tree) => findNode(tree, (n) => n.props?.['data-lianxi-group'] === 'retention')
 const dayInput = (tree, kind) => findNode(group(tree), (n) => n.type === 'input' && n.props?.type === 'number' && n.props?.['aria-label'] === `${t('status.retention.kind.' + kind)}（天）`)
 
 MiniReact.resetInstances()

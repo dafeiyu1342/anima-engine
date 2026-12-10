@@ -1,8 +1,8 @@
 {
-  "name": "anima-engine-workspace",
-  "version": "0.2.3",
+  "name": "lianxi-workspace",
+  "version": "1.2.0",
   "private": true,
-  "description": "Anima: a single-instance companion brain for DeepSeek Harness (engine + sidebar panel). Pre-release, tests only, never installed on a real host.",
+  "description": "Lianxi (鲢汐): a single-instance companion brain for DeepSeek Harness (engine + sidebar panel).",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
   "engines": {

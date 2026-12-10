@@ -19,7 +19,7 @@ const DAY = 86400e3
 const NOW = 1_800_000_000_000
 
 function rig(configExtra = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'anima-retention-'))
+  const dir = mkdtempSync(join(tmpdir(), 'lianxi-retention-'))
   const store = openStore(dir)
   const memory = createMemory(store)
   const audit = createAudit(store, 'test-secret-test-secret-test-secret-00')
@@ -34,7 +34,7 @@ function rig(configExtra = {}) {
 }
 const cleanup = (r) => rmSync(r.dir, { recursive: true, force: true })
 
-test('events：超过保留天数的清掉，没超的留着', () => {
+test('events：超过保留天数的清掉，没超的留着', async () => {
   const r = rig()
   appendEvent(r.store, { ts: NOW - 40 * DAY, type: 'old', payload: {} })
   appendEvent(r.store, { ts: NOW - 31 * DAY, type: 'old2', payload: {} })
@@ -46,7 +46,7 @@ test('events：超过保留天数的清掉，没超的留着', () => {
   cleanup(r)
 })
 
-test('因果证据：只清「已消化」且过期的；没消化的永远不动（还要拿去提边）', () => {
+test('因果证据：只清「已消化」且过期的；没消化的永远不动（还要拿去提边）', async () => {
   const r = rig()
   const ins = r.store.prepare('INSERT INTO cause_evidence (id, cause, effect, value, origin, ts, digested) VALUES (?, ?, ?, ?, ?, ?, ?)')
   ins.run('old-digested', 'a', 'b', -1, 'user', NOW - 60 * DAY, 1)
@@ -58,7 +58,7 @@ test('因果证据：只清「已消化」且过期的；没消化的永远不�
   cleanup(r)
 })
 
-test('审核单：只清「已裁决」且过期的；还在待裁决的再旧也不动', () => {
+test('审核单：只清「已裁决」且过期的；还在待裁决的再旧也不动', async () => {
   const r = rig()
   const ins = r.store.prepare("INSERT INTO pending (pid, node_id, kind, content, created_at, status) VALUES (?, 'n', 'k', 'c', ?, ?)")
   ins.run('old-done', NOW - 200 * DAY, 'accepted')
@@ -71,7 +71,7 @@ test('审核单：只清「已裁决」且过期的；还在待裁决的再旧�
   cleanup(r)
 })
 
-test('情景记录：只清「已沉寂 + 已被消化 + 没受保护 + 沉寂后过了期」的；知识层/自我层/锚点层一律不碰', () => {
+test('情景记录：只清「已沉寂 + 已被消化 + 没受保护 + 沉寂后过了期」的；知识层/自我层/锚点层一律不碰', async () => {
   const r = rig()
   const age = (id, days) => r.store.prepare('UPDATE nodes SET updated_at = ? WHERE id = ?').run(NOW - days * DAY, id)
   const add = (id, layer, tags, { silent = true, prot = false, days = 200 } = {}) => {
@@ -97,7 +97,7 @@ test('情景记录：只清「已沉寂 + 已被消化 + 没受保护 + 沉寂�
   cleanup(r)
 })
 
-test('审计链压缩：压完仍可验签；检查点已签名；最近 keepMin 条永远保留', () => {
+test('审计链压缩：压完仍可验签；检查点已签名；最近 keepMin 条永远保留', async () => {
   const r = rig()
   for (let i = 0; i < AUDIT_KEEP_MIN + 300; i++) r.audit.record('write', { nodeId: `n${i}`, payload: { i } })
   // 前 400 条是「老的」
@@ -120,7 +120,7 @@ test('审计链压缩：压完仍可验签；检查点已签名；最近 keepMin
   cleanup(r)
 })
 
-test('审计链：最近 keepMin 条以内的，再老也不压缩', () => {
+test('审计链：最近 keepMin 条以内的，再老也不压缩', async () => {
   const r = rig()
   for (let i = 0; i < 100; i++) r.audit.record('write', { payload: { i } })
   r.store.prepare('UPDATE audit_log SET ts = ?').run(NOW - 999 * DAY)
@@ -131,7 +131,7 @@ test('审计链：最近 keepMin 条以内的，再老也不压缩', () => {
   cleanup(r)
 })
 
-test('审计链：悄悄截断前缀（没有检查点）会被发现；伪造检查点或改检查点也会被发现', () => {
+test('审计链：悄悄截断前缀（没有检查点）会被发现；伪造检查点或改检查点也会被发现', async () => {
   const r = rig()
   for (let i = 0; i < 50; i++) r.audit.record('write', { payload: { i } })
   assert.equal(r.audit.verify().ok, true)
@@ -166,7 +166,7 @@ test('审计链：悄悄截断前缀（没有检查点）会被发现；伪造�
   cleanup(r3)
 })
 
-test('审计链：可以反复压缩；每次检查点都接得上', () => {
+test('审计链：可以反复压缩；每次检查点都接得上', async () => {
   const r = rig()
   const fill = (n) => { for (let i = 0; i < n; i++) r.audit.record('write', { payload: { i } }) }
   fill(AUDIT_KEEP_MIN + 200)
@@ -183,7 +183,7 @@ test('审计链：可以反复压缩；每次检查点都接得上', () => {
   cleanup(r)
 })
 
-test('保留天数 0 = 这一类永不清理；总开关关了不清；force 可以无视总开关；非法值回退默认；上限 10 年', () => {
+test('保留天数 0 = 这一类永不清理；总开关关了不清；force 可以无视总开关；非法值回退默认；上限 10 年', async () => {
   const r = rig({ retentionDays: { events: 0, evidence: 30 } })
   appendEvent(r.store, { ts: NOW - 999 * DAY, type: 'ancient', payload: {} })
   assert.equal(r.retention.run().purged.events, 0, 'events 设成 0：永不清理')
@@ -209,7 +209,7 @@ test('保留天数 0 = 这一类永不清理；总开关关了不清；force 可
   cleanup(weird)
 })
 
-test('预览（dryRun）：说清楚会清多少，不动任何东西；和真清的结果一致', () => {
+test('预览（dryRun）：说清楚会清多少，不动任何东西；和真清的结果一致', async () => {
   const r = rig()
   appendEvent(r.store, { ts: NOW - 40 * DAY, type: 'a', payload: {} })
   appendEvent(r.store, { ts: NOW - 50 * DAY, type: 'b', payload: {} })
@@ -224,7 +224,7 @@ test('预览（dryRun）：说清楚会清多少，不动任何东西；和真�
   cleanup(r)
 })
 
-test('幂等 + 清理留痕：清掉东西才记一条（只记条数）；什么都没清就不记，免得「清理日志」自己制造日志', () => {
+test('幂等 + 清理留痕：清掉东西才记一条（只记条数）；什么都没清就不记，免得「清理日志」自己制造日志', async () => {
   const r = rig()
   const base = r.audit.count()
   assert.equal(r.retention.run().total, 0)
@@ -241,7 +241,7 @@ test('幂等 + 清理留痕：清掉东西才记一条（只记条数）；什�
   cleanup(r)
 })
 
-test('一天最多跑一次：到点才跑；上次运行时间存在 meta 里，重启不会重复跑', () => {
+test('一天最多跑一次：到点才跑；上次运行时间存在 meta 里，重启不会重复跑', async () => {
   const r = rig()
   assert.equal(r.retention.lastRun(), 0)
   assert.ok(r.retention.maybeRun(), '从没跑过：该跑')
@@ -258,8 +258,8 @@ test('一天最多跑一次：到点才跑；上次运行时间存在 meta 里�
   cleanup(r)
 })
 
-test('缺表不崩：没建因果表/审核表时那一类跳过，别的类照常清', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'anima-retention-'))
+test('缺表不崩：没建因果表/审核表时那一类跳过，别的类照常清', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lianxi-retention-'))
   const store = openStore(dir)
   const audit = createAudit(store, 'test-secret-test-secret-test-secret-00')
   const retention = createRetention({ store, audit, config: { retentionEnabled: true }, dataRoot: dir, now: () => NOW })
@@ -273,7 +273,7 @@ test('缺表不崩：没建因果表/审核表时那一类跳过，别的类照�
   rmSync(dir, { recursive: true, force: true })
 })
 
-test('stats：现有多少、保留天数、体积、快照；60 秒缓存，面板每秒读也不会每秒 COUNT', () => {
+test('stats：现有多少、保留天数、体积、快照；60 秒缓存，面板每秒读也不会每秒 COUNT', async () => {
   const r = rig()
   appendEvent(r.store, { ts: NOW, type: 'a', payload: {} })
   mkdirSync(join(r.dir, 'snapshots'))
@@ -305,19 +305,19 @@ test('stats：现有多少、保留天数、体积、快照；60 秒缓存，面
 })
 
 test('接进主循环：tickAll 到点自动清理，一天一次；status/view 带 retention', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'anima-retention-brain-'))
+  const dir = mkdtempSync(join(tmpdir(), 'lianxi-retention-brain-'))
   const brain = createBrain({ dataRoot: dir })
   appendEvent(brain.store, { ts: Date.now() - 99 * DAY, type: 'old', payload: {} })
   assert.equal(getMeta(brain.store, 'retention_last'), null, '还没跑过')
   await new Promise((r) => setTimeout(r, 5))
-  brain.tickAll()
+  await brain.tickAll()
   assert.equal(brain.store.prepare('SELECT COUNT(*) c FROM events').get().c, 0, '到点自动清理')
   const last = JSON.parse(getMeta(brain.store, 'retention_last'))
   assert.equal(last.purged.events, 1)
 
   appendEvent(brain.store, { ts: Date.now() - 99 * DAY, type: 'old2', payload: {} })
   await new Promise((r) => setTimeout(r, 5))
-  brain.tickAll()
+  await brain.tickAll()
   assert.equal(brain.store.prepare('SELECT COUNT(*) c FROM events').get().c, 1, '一天内不再跑')
 
   const v = brain.view()
@@ -331,12 +331,12 @@ test('接进主循环：tickAll 到点自动清理，一天一次；status/view 
   const fresh = createBrain({ dataRoot: dir })
   fresh.config.retentionEnabled = false
   await new Promise((r) => setTimeout(r, 5))
-  fresh.tickAll()
+  await fresh.tickAll()
   assert.equal(fresh.store.prepare('SELECT COUNT(*) c FROM events').get().c, 1, '关了就不清')
   rmSync(dir, { recursive: true, force: true })
 })
 
-test('画册有上限：最旧的先退，不会随画的张数无限涨', () => {
+test('画册有上限：最旧的先退，不会随画的张数无限涨', async () => {
   const p = createPaintings()
   for (let i = 0; i < MAX_PAINTINGS + 25; i++) p.add({ prompt: `画${i}`, url: `https://x/${i}.png` })
   const list = p.list()

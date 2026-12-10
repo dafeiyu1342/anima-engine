@@ -167,7 +167,7 @@ export class StatusWatcher {
       try {
         listener(status, reason)
       } catch (cause) {
-        console.error('[anima-panel] 订阅者出错：', cause)
+        console.error('[lianxi-panel] 订阅者出错：', cause)
       }
     }
   }
@@ -194,7 +194,7 @@ export class StatusWatcher {
       try {
         this.publish('tick')
       } catch (cause) {
-        console.error('[anima-panel] 采样出错：', cause)
+        console.error('[lianxi-panel] 采样出错：', cause)
       }
     }, this.intervalMs)
     // 采样定时器不该拖住进程退出。

@@ -19,7 +19,7 @@ const MIN = 60e3
 function rig() {
   const clk = { t: 1_000_000 }
   const now = () => clk.t
-  const root = mkdtempSync(join(tmpdir(), 'anima-replay-'))
+  const root = mkdtempSync(join(tmpdir(), 'lianxi-replay-'))
   const db = openStore(root)
   const memory = createMemory(db)
   const audit = createAudit(db, 's')

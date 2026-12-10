@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 function fresh() {
-  const root = mkdtempSync(join(tmpdir(), 'anima-gov-'))
+  const root = mkdtempSync(join(tmpdir(), 'lianxi-gov-'))
   const db = openStore(root)
   const mem = createMemory(db)
   const audit = createAudit(db, 'test-secret')

@@ -67,6 +67,10 @@ export const PENT = { negative: ['怒', '悲', '忧', '恐', '羞愧', '内疚',
 export const RUMINATE = { from: 0.3, breakChance: 0.5, strain: 0.04, ht: 0.02 }
 // 想起一段带情绪的记忆，那份情绪被重新唤起这个比例
 export const REEVOKE = 0.1
+// 重新唤起的刹车（校准，原版没有；浸泡测试里发现走神 → 重新唤起 → 心绪乱 → 更常走神的正反馈会把一种情绪顶到 1.0 再也下不来）：
+//   ceiling：想起一件事，只能把当下的感受唤起到「记忆里那份强度 × 提取强度 k」，不会叠加到超过它（走神是弱提取，k=0.5，最多唤起到一半）
+//   habitHours：同一条记忆被反复想起，每次唤起的量按 1/(1+近期次数) 递减，近期次数按这个半衰期（小时）淡掉
+export const REEVOKE_BRAKE = { habitHours: 2 }
 // 每种情绪的唤醒度（激动 vs 平静）：激动的推高去甲肾上腺素、压低血清素
 export const AROUSAL = { 喜: 0.6, 怒: 0.9, 忧: 0.5, 思: 0.4, 悲: 0.2, 恐: 0.9, 惊: 1, 羞愧: 0.6, 内疚: 0.4, 自豪: 0.6, 感激: 0.3, 孤单: 0.2, 无聊: 0.1 }
 // 心境底色跟着长期心境极慢地挪（SETPOINT）；决定不流露时压进心里的比例（HOLD）
@@ -100,14 +104,17 @@ export function createEmotion() {
    * 累了难受的来得更猛；血清素高难受的来得慢。hold 是决定不流露的比例，难受的那部分压进心里。
    * 它会冲淡相克的感受，也推着心境走一点。返回实际起来了多少。
    */
-  function stir(name, amount, { hold = 0, energy = 1, ht = 0.5 } = {}) {
+  function stir(name, amount, { hold = 0, energy = 1, ht = 0.5, max = null } = {}) {
     const nature = NATURE[name]
     if (!nature || !(amount > 0)) return 0
     const bias = Math.max(0.3, 1 + MOOD.congruence * mood * Math.sign(nature.v))
     const tired = nature.v < 0 ? 1 + BODY.irritable * (1 - energy) : 1
     // 血清素高，难受的来得慢一点；低，来得猛一点（chemEffect(ht) = 1 + (ht-0.5)/0.5）
     const calm = nature.v < 0 ? Math.max(0.2, 2 - (1 + (ht - 0.5) / 0.5)) : 1
-    const gain = Math.min(1, Math.min(1, amount) * nature.onset * bias * tired * calm)
+    let gain = Math.min(1, Math.min(1, amount) * nature.onset * bias * tired * calm)
+    // max：这次最多把这一维推到多高（重新唤起用）。已经在上面了就不再推
+    if (max !== null) gain = Math.min(gain, Math.max(0, max - e(name)))
+    if (!(gain > 0)) return 0
     const held = PENT.negative.includes(name) ? gain * Math.min(PENT.maxHold, hold) : 0
     dims[name] = clamp(round2(e(name) + gain - held), 0, 1)
     if (held) pent[name] = round2(Math.min(1, (pent[name] || 0) + held))
@@ -149,10 +156,16 @@ export function createEmotion() {
     stake[name] = round2(Math.max(stake[name] || 0, weight))
   }
 
-  /** 想起一段带情绪的记忆，那份情绪被重新唤起一点（REEVOKE）。k 是调用方给的折扣。 */
-  function reevoke(name, value, k = 1, ctx = {}) {
+  /**
+   * 想起一段带情绪的记忆，那份情绪被重新唤起一点（REEVOKE）。k 是调用方给的折扣（提取强度，走神弱）；
+   * scale 是习惯化的倍数（同一条记忆被反复想起越来越淡，调用方算）。
+   * 刹车：只能唤起到「记忆里的强度 × k」，不叠加到超过它——想起一件事，不会比当时更强烈。
+   */
+  function reevoke(name, value, k = 1, ctx = {}, scale = 1) {
     if (!NATURE[name]) return 0
-    return stir(name, value * REEVOKE * k, ctx)
+    const v = Number(value) || 0
+    const s = Number.isFinite(Number(scale)) ? Math.max(0, Number(scale)) : 1
+    return stir(name, v * REEVOKE * k * s, { ...ctx, max: v * k })
   }
 
   // 随时间回落：每维按自己的 half 半衰期退到 0（平静）；为要紧的事起的退得慢
@@ -285,6 +298,7 @@ export function createEmotion() {
   }
 
   function loadState(s) {
+    if (!s || typeof s !== 'object') return snapshot()   // 坏数据（数字/字符串/空）：不动现有状态
     if (s && s.dims) {
       for (const [k, v] of Object.entries(s.dims)) {
         if (k in dims) dims[k] = clamp(Number(v) || 0, 0, 1)

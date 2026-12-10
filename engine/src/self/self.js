@@ -40,6 +40,19 @@ export const NEED = {
   feltAt: 0.15,           // 偏离这么多，它才察觉得到
 }
 
+// 预料自己（预测加工 / 高阶理论，对齐虚穹枢 stage.js FORESEE）：
+//   它对自己下一个判断——过几小时会不会困、某种感受还在不在、还会不会想要某件事、会不会去做某件事；
+//   到时候按实际状态核对，对了强化自我认识，错了不但记一笔，还会吃惊（意外量 × 把握）。
+export const FORESEE = {
+  kinds: { tired: '会困', feel: '还会有这种感受', want: '还会想要', do: '会去做' },
+  maxOpen: 8,      // 同时挂着的预料最多几条（超了就丢掉最早那条）
+  feelAt: 0.2,     // 情绪到这个量才算「有」
+  wantAt: 0.15,    // 想要到这个量才算「还想要」
+  sameAt: 0.25,    // 「做没做」：经历里有一件和它这么像的事就算做了
+  surprise: 0.5,   // 猜错时吃惊的量 × 把握
+  keep: 40,
+}
+
 export const KNOW = {
   rate: 0.15,   // 每次核对，偏差往实际挪多少
   feelAt: 0.5,  // 感觉“知道”的门槛
@@ -73,6 +86,8 @@ export function createSelf({ now = Date.now, onSurprise = () => {}, onOutcome = 
     agency: {}, agencyLog: [], pending: [], needs: {}, setpoints: {}, needsAt: null, lastNeeds: {},
     know: { bias: 0, n: 0, right: 0, last: null },
     novelty: { v: 0, at: null },
+    // 预料自己：foresee 是挂着的判断，calib 是「猜对几回/猜过几回」的准头
+    foresee: [], nextForesee: 0, calib: {},
   }
   let conflicts = []   // 扣带回：最近的“不对劲”
 
@@ -86,6 +101,22 @@ export function createSelf({ now = Date.now, onSurprise = () => {}, onOutcome = 
     conflicts = [...conflicts.filter((x) => x.label !== c.label), c].slice(-8)
     onConflict(c)
     return c
+  }
+
+  /**
+   * 「不对劲」上了舞台、被注意到了：这股劲消解一部分（想过了，不会再那么挂着）。消到几乎没有就清掉。
+   * @param {string} label conflict() 发出的那个 label
+   * @param {number} [factor] 留下多少（默认一半）
+   * @returns {number} 还剩多少拉力；没有这件返回 0
+   */
+  function settleConflict(label, factor = 0.5) {
+    const i = conflicts.findIndex((c) => c.label === label)
+    if (i < 0) return 0
+    const k = Math.max(0, Math.min(1, Number.isFinite(Number(factor)) ? Number(factor) : 0.5))
+    const pull = round(conflicts[i].pull * k)
+    if (pull < 0.05) { conflicts.splice(i, 1); return 0 }
+    conflicts[i] = { ...conflicts[i], pull, settled: (conflicts[i].settled || 0) + 1 }
+    return pull
   }
 
   // ---------- 一、能动感 ----------
@@ -252,6 +283,86 @@ export function createSelf({ now = Date.now, onSurprise = () => {}, onOutcome = 
     return me.agencyLog.filter((x) => x.at >= since).map((x) => x.text).slice(-6)
   }
 
+  // ---------- 六、预料自己 ----------
+
+  /**
+   * 对自己下一个判断。kind：tired / feel / want / do；hours 后核对；sure 是把握（0~1）。
+   * @param {{ kind: string, text?: string, emotion?: string, hours?: number, sure?: number, yes?: boolean }} p
+   * @param {{ tired?: () => boolean, feelLevel?: (name: string) => number, wants?: () => Array, did?: (text: string, since: number) => boolean }} probes
+   *   probes 提供「到时候怎么算发生了」——self 自己不知道身体和欲望，由 brain 注入
+   */
+  function foresee({ kind, text = '', emotion = null, hours = 1, sure = 0.5, yes = true } = {}) {
+    if (!FORESEE.kinds[kind]) throw new Error(`预料的种类只能是：${Object.keys(FORESEE.kinds).join('、')}`)
+    if (kind === 'feel' && !emotion) throw new Error('预料感受要写是哪一种（如 喜/忧/怒）')
+    if ((kind === 'want' || kind === 'do') && !String(text).trim()) throw new Error('要写清楚是什么事')
+    const h = Math.max(0.1, Math.min(72, Number(hours) || 1))
+    const at = now()
+    const t = String(text).trim().slice(0, 40)
+    const what = kind === 'tired' ? (yes ? '会困' : '不会困')
+      : kind === 'feel' ? (yes ? `还会感到${emotion}` : `不会再感到${emotion}`)
+        : kind === 'want' ? (yes ? `还会想要${t}` : `不会再想要${t}`)
+          : (yes ? `会去做${t}` : `不会去做${t}`)
+    const say = `${h} 小时后我${what}`
+    me.nextForesee = (me.nextForesee || 0) + 1
+    const p = {
+      id: `f${me.nextForesee}`, kind, text: String(text).slice(0, 80), emotion,
+      yes: !!yes, sure: Math.max(0, Math.min(1, Number(sure) || 0.5)),
+      at, due: at + h * HOUR, say,
+    }
+    me.foresee = [...(me.foresee || []), p]
+    const open = me.foresee.filter((x) => !x.done)
+    if (open.length > FORESEE.maxOpen) open[0].done = 'dropped'
+    me.foresee = me.foresee.slice(-FORESEE.keep)
+    return p
+  }
+
+  /**
+   * 到点核对：把到期的预料按实际状态判对错，更新准头。猜错会吃惊（意外 × 把握）。
+   * @param {{ tired?: () => boolean, feelLevel?: (name: string) => number, wants?: () => Array, did?: (text: string, since: number) => boolean }} [probes]
+   * @returns {Array} 这次核对过的
+   */
+  function checkForesee(probes = {}) {
+    const at = now()
+    const out = []
+    for (const p of me.foresee || []) {
+      if (p.done || at < p.due) continue
+      let happened
+      if (p.kind === 'tired') happened = !!(probes.tired ? probes.tired() : false)
+      else if (p.kind === 'feel') happened = (probes.feelLevel ? Number(probes.feelLevel(p.emotion)) || 0 : 0) >= FORESEE.feelAt
+      else if (p.kind === 'want') {
+        const wants = probes.wants ? probes.wants() : []
+        happened = wants.some((w) => Number(w.strength ?? w.w ?? 0) >= FORESEE.wantAt)
+      } else {
+        happened = !!(probes.did ? probes.did(p.text, p.at) : false)
+      }
+      const right = happened === p.yes
+      p.done = right ? 'right' : 'wrong'
+      p.checkedAt = at
+      const c = (me.calib[p.kind] = me.calib[p.kind] || { n: 0, hit: 0 })
+      c.n += 1
+      if (right) c.hit += 1
+      // 猜错：吃惊的量 × 把握（越笃定错得越吓一跳）
+      if (!right && p.sure > 0) onSurprise(FORESEE.surprise * p.sure)
+      out.push(p)
+    }
+    return out
+  }
+
+  /** 睡前认识自己的材料：预料自己时猜错的那几回。 */
+  function foreseeEvidence(since = 0) {
+    return (me.foresee || []).filter((p) => p.done === 'wrong' && p.checkedAt > since).map((p) => `以为「${p.say}」，结果不是`).slice(-6)
+  }
+
+  /** 还没到点的预料（面板/自我描述用）。 */
+  function openForesee() {
+    return (me.foresee || []).filter((p) => !p.done).map((p) => ({ id: p.id, say: p.say, due: p.due, kind: p.kind }))
+  }
+
+  /** 准头：「猜对几回/猜过几回」，按种类。 */
+  function calibration() {
+    return Object.entries(me.calib || {}).map(([kind, c]) => ({ kind, n: c.n, hit: c.hit, rate: c.n ? round(c.hit / c.n) : null }))
+  }
+
   // ---------- 状态 ----------
 
   function snapshot() {
@@ -265,6 +376,8 @@ export function createSelf({ now = Date.now, onSurprise = () => {}, onOutcome = 
       pending: me.pending.length,
       conflicts: conflicts.map((c) => ({ ...c })),
       evidence: agencyEvidence(0),
+      foresee: openForesee(),
+      calib: calibration(),
       prompt: selfPrompt(),
     }
   }
@@ -280,9 +393,10 @@ export function createSelf({ now = Date.now, onSurprise = () => {}, onOutcome = 
   }
 
   return {
-    conflict, expectAct, noteAgency, reachOut, resolvePending,
+    conflict, settleConflict, expectAct, noteAgency, reachOut, resolvePending,
     needLevels, needContact, needUnderstood, needsStep, needCandidates, noteNovel, novelty,
     feelingOfKnowing, noteKnowing, selfPrompt, agencyEvidence,
+    foresee, checkForesee, foreseeEvidence, openForesee, calibration,
     conflicts: () => conflicts.map((c) => ({ ...c })),
     snapshot, state, loadState,
   }

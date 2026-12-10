@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const root = mkdtempSync(join(tmpdir(), 'anima-e2e-'))
+const root = mkdtempSync(join(tmpdir(), 'lianxi-e2e-'))
 const { brain, stop } = boot({ dataRoot: root })
 
 const results = []
@@ -15,9 +15,9 @@ function check(name, cond, detail) {
 }
 
 // 1. 喂三条消息（跨窗口）
-brain.receive({ windowId: 'A', payload: '晚安，早点睡' })
-brain.receive({ windowId: 'B', payload: '我爱你呀，抱抱' })
-brain.receive({ windowId: 'A', payload: '今天好累' })
+await brain.receive({ windowId: 'A', payload: '晚安，早点睡' })
+await brain.receive({ windowId: 'B', payload: '我爱你呀，抱抱' })
+await brain.receive({ windowId: 'A', payload: '今天好累' })
 
 // 2. 记录初始情绪（有涨）
 const before = brain.status()
@@ -32,7 +32,7 @@ check('审计记录数=3', brain.status().auditCount === 3, `audit=${brain.statu
 
 // 4. 验证主循环时钟驱动情绪回落（真实等 1.2 秒）
 await sleep(1200)
-brain.tickAll()
+await brain.tickAll()
 const after = brain.status()
 check('情绪随时间回落（不卡峰值）', after.emotion.dims.喜 < before.emotion.dims.喜, `喜 before=${before.emotion.dims.喜.toFixed(3)} after=${after.emotion.dims.喜.toFixed(3)}`)
 

@@ -1,5 +1,5 @@
 // test/engine-root.mjs
-// 面板没配引擎目录时去哪里找：同级 engine/ → 同级 repo/ → <工作目录>/anima-engine-src。
+// 面板没配引擎目录时去哪里找：面板包内 engine/ → 同级 engine/ → 同级 repo/ → <工作目录>/lianxi-engine-src。
 // 装到 DSH 里后工作目录不可控，所以默认值不能只依赖工作目录。
 // 用临时目录搭出各种布局，不依赖本机上的真实目录。
 // 跑法：node test/engine-root.mjs
@@ -32,7 +32,7 @@ function layout() {
   const cwd = join(tmp, 'cwd')
   mkdirSync(packageDir, { recursive: true })
   mkdirSync(cwd, { recursive: true })
-  return { tmp, packageDir, cwd, sibling: (name) => join(tmp, name), cwdEngine: join(cwd, 'anima-engine-src') }
+  return { tmp, packageDir, cwd, sibling: (name) => join(tmp, name), cwdEngine: join(cwd, 'lianxi-engine-src'), internal: (name) => join(packageDir, name) }
 }
 
 console.log('\n[1] 默认引擎目录的查找顺序')
@@ -45,12 +45,15 @@ console.log('\n[1] 默认引擎目录的查找顺序')
   check('同级 repo/ 有引擎：优先于工作目录', defaultEngineRoot({ cwd: L.cwd, packageDir: L.packageDir }) === L.sibling('repo'))
   makeEngine(L.sibling('engine'))
   check('同级 engine/ 有引擎：优先于 repo/ 和工作目录', defaultEngineRoot({ cwd: L.cwd, packageDir: L.packageDir }) === L.sibling('engine'))
+  makeEngine(L.internal('engine'))
+  check('面板包内的 engine/ 优先级最高（对外发布的内嵌形态）', defaultEngineRoot({ cwd: L.cwd, packageDir: L.packageDir }) === L.internal('engine'))
   rmSync(L.tmp, { recursive: true, force: true })
 }
 {
   const L = layout()
-  mkdirSync(L.sibling('engine'), { recursive: true })                    // 目录在，但是空的（没有 src/index.js）
-  check('同级 engine/ 是空目录：不算引擎，不会被选中', defaultEngineRoot({ cwd: L.cwd, packageDir: L.packageDir }) === L.cwdEngine)
+  mkdirSync(L.internal('engine'), { recursive: true })                  // 内嵌 engine/ 在，但是空的（没有 src/index.js）
+  mkdirSync(L.sibling('engine'), { recursive: true })
+  check('内嵌 engine/ 是空目录：不算引擎，退回下级候选', defaultEngineRoot({ cwd: L.cwd, packageDir: L.packageDir }) === L.cwdEngine)
   rmSync(L.tmp, { recursive: true, force: true })
 }
 {

@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 function fresh(enabled) {
-  const root = mkdtempSync(join(tmpdir(), 'anima-evo-'))
+  const root = mkdtempSync(join(tmpdir(), 'lianxi-evo-'))
   const db = openStore(root)
   const audit = createAudit(db, 's')
   const review = createReview(db, audit)

@@ -1,0 +1,139 @@
+// src/core/rolling-backup.test.js
+// 三格滚动全量备份（规格 v1.3 Q4）。
+//
+// 验收：V6（全 dataRoot 恢复）、V10（三格快照一致）。
+
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createRollingBackup } from './rolling-backup.js'
+import { openStore } from './store.js'
+
+const cp = (store) => store.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+
+function makeRoot() {
+  const dir = mkdtempSync(join(tmpdir(), 'lianxi-rb-'))
+  const store = openStore(dir)
+  store.exec("INSERT INTO meta (key, value) VALUES ('k', 'v1')")
+  writeFileSync(join(dir, 'note.txt'), 'hello')
+  return { dir, store }
+}
+
+const cleanup = (dir) => {
+  rmSync(dir, { recursive: true, force: true })
+  rmSync(`${dir}.backup`, { recursive: true, force: true })
+}
+
+test('V6：备份覆盖整个 dataRoot（sqlite + 普通文件），恢复后数据回来', () => {
+  const { dir, store } = makeRoot()
+  const rb = createRollingBackup({ dataRoot: dir, checkpoint: () => cp(store) })
+  try {
+    rb.backup()
+    // 备份后改数据
+    store.exec("UPDATE meta SET value = 'v2' WHERE key = 'k'")
+    writeFileSync(join(dir, 'note.txt'), 'changed')
+    store.close()
+
+    const r = rb.restore(0)
+    assert.equal(r.ok, true)
+
+    const store2 = openStore(dir)
+    const v = store2.prepare("SELECT value FROM meta WHERE key = 'k'").get().value
+    assert.equal(v, 'v1', 'sqlite 数据回到备份那一刻')
+    assert.equal(readFileSync(join(dir, 'note.txt'), 'utf8'), 'hello', '普通文件回到备份那一刻')
+    store2.close()
+  } finally { cleanup(dir) }
+})
+
+test('三格滚动：备份超过 3 次，最旧的被覆盖，始终只有 3 个槽位', () => {
+  const { dir, store } = makeRoot()
+  const rb = createRollingBackup({ dataRoot: dir, slots: 3, checkpoint: () => cp(store) })
+  try {
+    rb.backup()
+    rb.backup()
+    rb.backup()
+    assert.equal(rb.list().filter((x) => x.ok).length, 3, '三个槽位都写满')
+    rb.backup()   // 第 4 次：覆盖 slot-0
+    const l = rb.list()
+    assert.equal(l.filter((x) => x.ok).length, 3, '还是三个槽位，没有越滚越多')
+    assert.equal(l.length, 3)
+  } finally { cleanup(dir) }
+})
+
+test('V10：三格快照一致——三个槽位各自能独立恢复，且内容相同', () => {
+  const { dir, store } = makeRoot()
+  const rb = createRollingBackup({ dataRoot: dir, checkpoint: () => cp(store) })
+  try {
+    // 同一状态下连拍三格
+    rb.backup()
+    rb.backup()
+    rb.backup()
+    const stamp = Date.now()
+    writeFileSync(join(dir, 'stamp.txt'), String(stamp))
+    store.close()
+
+    // 分别从三个槽位恢复，读到同一个 note.txt
+    for (let i = 0; i < 3; i++) {
+      const r = rb.restore(i)
+      assert.equal(r.ok, true, `slot-${i} 能恢复`)
+      assert.equal(readFileSync(join(dir, 'note.txt'), 'utf8'), 'hello', `slot-${i} 的 note.txt 一致`)
+    }
+  } finally { cleanup(dir) }
+})
+
+test('原子写：备份到一半崩溃（.tmp 残留）不算数，正式槽位不坏', () => {
+  const { dir, store } = makeRoot()
+  const rb = createRollingBackup({ dataRoot: dir, checkpoint: () => cp(store) })
+  try {
+    rb.backup()
+    const l0 = rb.list()
+    assert.equal(l0[0].ok, true)
+    // 模拟一个半截的 .tmp（备份写到一半进程死了）
+    const tmpDir = `${dir}.backup/slot-1.tmp`
+    mkdirSync(tmpDir, { recursive: true })
+    writeFileSync(join(tmpDir, 'half.txt'), 'x')
+    // list 不该把 .tmp 当正式槽位
+    const l = rb.list()
+    assert.equal(l.filter((x) => x.ok).length, 1, '.tmp 不算正式槽位')
+  } finally { cleanup(dir) }
+})
+
+// ---------- 接线：tickAll 到点触发全量备份（规格 v1.3 Q4 + Q5 脑心跳不变） ----------
+
+import { createBrain } from './brain.js'
+
+test('Q4 接线：tickAll 到点（≥backupIntervalHours）触发全量备份', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lianxi-rb-brain-'))
+  const brain = createBrain({ dataRoot: dir })
+  try {
+    brain.config.backupIntervalHours = 0   // 立即触发（每次心跳都备份）
+    await brain.tickAll({ at: Date.now() + 60e3 })
+    const list = brain.rollingBackup.list()
+    assert.equal(list.filter((x) => x.ok).length, 1, '心跳到点后出现了 slot-0')
+  } finally { cleanup(dir) }
+})
+
+test('Q4 接线：没到点不触发备份', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lianxi-rb-brain2-'))
+  const brain = createBrain({ dataRoot: dir })
+  try {
+    brain.config.backupIntervalHours = 12   // 12h 才备份
+    await brain.tickAll({ at: Date.now() + 60e3 })   // 只过了 1 分钟
+    const list = brain.rollingBackup.list()
+    assert.equal(list.filter((x) => x.ok).length, 0, '没到 12h 不备份')
+  } finally { cleanup(dir) }
+})
+
+test('Q4 接线：backupEnabled 关掉不备份', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lianxi-rb-brain3-'))
+  const brain = createBrain({ dataRoot: dir })
+  try {
+    brain.config.backupEnabled = false
+    brain.config.backupIntervalHours = 0
+    await brain.tickAll({ at: Date.now() + 60e3 })
+    const list = brain.rollingBackup.list()
+    assert.equal(list.filter((x) => x.ok).length, 0, '开关关了不备份')
+  } finally { cleanup(dir) }
+})

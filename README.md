@@ -1,17 +1,17 @@
-# Anima Engine · 伴侣引擎
+# 鲢汐 Lianxi · 伴侣引擎
 
-版本 <!--v-->0.2.3<!--/v-->（预发布）
+版本 <!--v-->1.2.0<!--/v-->
 
-> **⚠️ 状态声明（请先读）**
-> 这个版本**只跑了测试，没有实际装机、没有在真实环境里运行过**：
-> - 没有装进真实的 DeepSeek Harness（DSH）里，面板没在真实浏览器里点开过；
+> **状态声明（请先读）**
+> 1.2.0 起，面板**已经装进真实的 DeepSeek Harness（DSH）里运行过**（引擎随面板内嵌，装上即用）。但下面的验证边界仍然成立，请如实看待：
+> - 装的是**开发机上的 DSH 实例**，面板在真实浏览器里点开过、状态与设置页正常渲染；**没有在别人的机器 / 别的宿主版本上装过**；
 > - 没有接过真实的大模型 / 画图 / 搜索 API（相关路径只用假的 HTTP 响应测过）；
 > - 没有长时间连续运行过（没有跑过几天，快照、日志清理、审计链压缩都只在测试里的短时间尺度上验证）。
 >
-> 下面所有“已验证”都指**自动化测试通过**，不等于“在生产里好使”。安装说明（[docs/INSTALL.md](docs/INSTALL.md)）是照代码和宿主文档写的，**同样没有照着实际装过一遍**。
+> 下面所有“已验证”都指**自动化测试通过**（外加上述一次实装），不等于“在一切生产环境里都好使”。安装说明（[docs/INSTALL.md](docs/INSTALL.md)）仍建议第一次装的人把实际遇到的问题补回来。
 > 许可：**仅供非商业用途**（见 [LICENSE](LICENSE)，它不是标准 MIT）。
 
-**English summary.** Anima is an experimental single-instance "companion brain" for DeepSeek Harness (DSH) hosts: an inner loop that wakes on its own, emotion + neurochemistry, a growing associative memory (regions, tunnels, consolidation, recall competition, reconsolidation), a self model, and governed long-term memory (write gates, review, hash-chained audit). It ships as an `engine/` (plain Node.js ≥ 22.13, no npm dependencies) and a `panel/` (a DSH sidebar bundle). **Pre-release: tests only, never installed or run on a real host.** Non-commercial use only. Many mechanisms are re-implementations of ideas from the MIT-licensed projects listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+**English summary.** Lianxi (鲢汐) is an experimental single-instance "companion brain" for DeepSeek Harness (DSH) hosts: an inner loop that wakes on its own, emotion + neurochemistry, a growing associative memory (regions, tunnels, consolidation, recall competition, reconsolidation), a self model, and governed long-term memory (write gates, review, hash-chained audit). It ships as an `engine/` (plain Node.js ≥ 22.13, no npm dependencies) and a `panel/` (a DSH sidebar bundle with the engine bundled inside, so a market install runs on its own). Non-commercial use only. Many mechanisms are re-implementations of ideas from the MIT-licensed projects listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ---
 
@@ -22,7 +22,7 @@
 | 目录 | 是什么 | 运行要求 |
 |---|---|---|
 | [`engine/`](engine/) | 引擎本体：纯 Node.js，**没有 npm 依赖**，存储用 `node:sqlite` | Node ≥ 22.13（本机在 v24.22.1 上跑；CI 在 22.23.5 上跑过） |
-| [`panel/`](panel/) | DSH 的侧边栏插件包：状态（实时）+ 设置，两个平级入口 | 一个能装 bundle 的 DSH |
+| [`panel/`](panel/) | DSH 的侧边栏插件包：状态（实时）+ 设置 + 小助手，三个平级入口；**引擎内嵌在 `panel/engine/`，市场装上即用** | 一个能装 bundle 的 DSH |
 | [`docs/`](docs/) | 安装、发布流程、设计稿 | — |
 | `scripts/`、`tests/` | 版本一致性检查、敏感信息扫描、一键跑全部测试 | Node |
 
@@ -47,13 +47,13 @@
 | 引擎端到端（`engine/e2e-verify.mjs`） | ✅ 通过，但是**进程内**的，不是真部署 |
 | 面板测试 | ✅ 通过，但在**假浏览器 + 一个 React 替身**里跑（`panel/test/mini-react.mjs`），不是真浏览器、不是真 React |
 | 独立运行入口 | ✅ 子进程测试过（启动、SIGTERM 存快照退出、下次启动恢复） |
-| 在真实 DSH 里安装面板 | ❌ **没做** |
+| 在真实 DSH 里安装面板 | ✅ 1.2.0 起在**开发机 DSH** 上装过并点开过（引擎内嵌，装上即用）；**没在别的宿主版本上装过** |
 | 真实 LLM / 画图 / 搜索 API | ❌ **没做**（只用假响应测过请求格式与降级） |
 | 长时间连续运行 | ❌ **没做** |
 | Node 22 | ✅ GitHub Actions 上跑过 **Node 22.23.5，测试通过**（0.2.1 那次）。仍**没在真实部署环境**里用过 Node 22 |
 | CI（`.github/workflows/ci.yml`） | ✅ 跑过（0.2.1）。4 个 job：Node 22/24 × UTC/纽约。**第一次跑就抓出了两个本地全绿的真实缺陷**（依赖机器时区、依赖墙钟时序）——见 `CHANGELOG.md`。0.2.1 首跑有 1 个 job 红（那条抖动），0.2.2 修掉 |
 
-发布时（0.2.3）的测试数字：**scripts 自测 8 项；engine 单元/集成 273 项（`npm test` 里连跑两遍，专门抓抖动测试）；engine e2e 12/12 项；panel 9 个套件共 467 项检查**。`npm test` 会跑全部并打印当前数字。
+发布时（1.2.0）的测试数字：**scripts 自测 8 项；engine 单元/集成 717 项（`npm test` 里连跑两遍，专门抓抖动测试）；engine e2e 12/12 项；panel 14 个套件共 651 项检查**。`npm test` 会跑全部并打印当前数字。
 
 engine 与 panel 的测试另外在 **7 个机器时区**（含 +5:45、+8:45、+14 这类非整点偏移）下跑过，CI 也设成 UTC + America/New_York 矩阵。**v0.2.0 和 v0.2.1 连续两版都在 CI 上暴露出「本地全绿、换环境就红」的问题**：一次是测试依赖机器时区，一次是测试依赖真实墙钟的时序（本机复现率 200 次里 183 次）。这就是本仓库反复强调「只跑了测试」的原因——**连测试本身都需要在不同环境里被验证**。
 
@@ -64,7 +64,7 @@ node --version          # 需要 >= 22.13，推荐和测试时一致：24.x
 npm test                # 版本一致性 + 敏感信息扫描 + scripts/engine/e2e/panel 全部测试
 ```
 
-装进 DSH 见 [docs/INSTALL.md](docs/INSTALL.md)（**未实测**）。
+装进 DSH 见 [docs/INSTALL.md](docs/INSTALL.md)（1.2.0 起开发机已实装过一次）。
 
 ## 已知缺口（如实）
 
@@ -78,7 +78,7 @@ npm test                # 版本一致性 + 敏感信息扫描 + scripts/engine/
 - 空壳复用、说话方式顺应、后果学习（learning）、预料自己等尚未实现。
 - 快照每分钟写整个精神网，记忆很多以后应改成增量。
 - 画图只适配 OpenAI 兼容协议；搜索的“免费降级”返回空结果，不是真的去搜。
-- **单大脑的舞台（注意力焦点）目前是纯 FIFO、不分来源**：宿主上跑自动化任务脚本时，脚本输入和真人对话进同一个队列，**自动化任务会把舞台占满**，苏苏的话被挤到队尾。拟引入「鲢汐小助手」把自动化任务分流出舞台——详见那份文档的第三节。
+- **单大脑的舞台（注意力焦点）仍是纯 FIFO、不分来源**：宿主上跑自动化任务脚本时，脚本输入会挤占真人对话。已引入「鲢汐小助手」把自动化任务分流出舞台（**默认关**，由用户显式开启），但小助手**没有任务发现和调度能力**，只处理宿主推来的、以任务名开头的自动化输入——详见 [docs/ARCHITECTURE-GAPS.md](docs/ARCHITECTURE-GAPS.md) 第三节。
 
 ## 设计与来源
 

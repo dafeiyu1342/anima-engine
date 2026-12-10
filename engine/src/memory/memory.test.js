@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 function fresh() {
-  const root = mkdtempSync(join(tmpdir(), 'anima-mem-'))
+  const root = mkdtempSync(join(tmpdir(), 'lianxi-mem-'))
   const db = openStore(root)
   const mem = createMemory(db)
   return { root, db, mem }

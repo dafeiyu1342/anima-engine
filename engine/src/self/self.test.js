@@ -192,3 +192,98 @@ test('自我状态往返（崩溃恢复）', () => {
   assert.equal(t.snapshot().know.n, 1)
   assert.equal(t.conflicts().length, s.conflicts().length)
 })
+
+// ---------- 六、预料自己（规格 2.4，对齐虚穹枢 stage.js FORESEE） ----------
+
+test('预料自己：下判断 → 到点核对 → 猜对记进准头', () => {
+  const time = { t: 0 }
+  const self = createSelf({ now: () => time.t })
+  const p = self.foresee({ kind: 'tired', hours: 2, yes: true, sure: 0.8 })
+  assert.equal(p.yes, true)
+  assert.match(p.say, /会困/)
+  assert.equal(self.openForesee().length, 1, '还没到点，挂着')
+
+  time.t = 3 * 3600e3              // 过了 3 小时，超过 2 小时
+  const checked = self.checkForesee({ tired: () => true })   // 实际确实困了
+  assert.equal(checked.length, 1)
+  assert.equal(checked[0].done, 'right', '猜对了')
+  assert.deepEqual(self.calibration().find((c) => c.kind === 'tired'), { kind: 'tired', n: 1, hit: 1, rate: 1 })
+})
+
+test('预料自己：猜错会吃惊，吃惊量 = 意外 × 把握（越笃定错得越吓一跳）', () => {
+  const time = { t: 0 }
+  const surprises = []
+  const self = createSelf({ now: () => time.t, onSurprise: (a) => surprises.push(a) })
+  self.foresee({ kind: 'tired', hours: 1, yes: true, sure: 0.8 })
+  time.t = 2 * 3600e3
+  self.checkForesee({ tired: () => false })          // 实际没困：猜错了
+  assert.equal(surprises.length, 1, '吃一惊')
+  assert.ok(surprises[0] > 0, `吃惊量 ${surprises[0]} > 0`)
+
+  // 把握 0 的预料猜错不吃惊（本来就没把握）
+  const s2 = []
+  const self2 = createSelf({ now: () => 0, onSurprise: (a) => s2.push(a) })
+  self2.foresee({ kind: 'tired', hours: 1, yes: true, sure: 0 })
+  self2.checkForesee({ tired: () => false })
+  assert.equal(s2.length, 0, '没把握就不吃惊')
+})
+
+test('预料自己：准头按种类分开记（会不会困 / 感受 / 想要 / 去做）', () => {
+  const time = { t: 0 }
+  const self = createSelf({ now: () => time.t })
+  self.foresee({ kind: 'tired', hours: 1, yes: true })
+  self.foresee({ kind: 'feel', emotion: '喜', hours: 1, yes: true })
+  time.t = 2 * 3600e3
+  self.checkForesee({ tired: () => true, feelLevel: () => 0.05 })   // 困了猜对，喜只有 0.05 猜错
+  const calib = Object.fromEntries(self.calibration().map((c) => [c.kind, c]))
+  assert.equal(calib.tired.hit, 1)
+  assert.equal(calib.feel.hit, 0, '喜没到 0.2，猜错')
+  assert.equal(calib.feel.n, 1)
+})
+
+test('预料自己：到点前不核对（不能提前判对错）', () => {
+  const time = { t: 0 }
+  const self = createSelf({ now: () => time.t })
+  self.foresee({ kind: 'tired', hours: 2, yes: true })
+  time.t = 1 * 3600e3              // 才过 1 小时
+  assert.equal(self.checkForesee({ tired: () => true }).length, 0, '还没到点')
+})
+
+test('预料自己：种类/参数错误要立刻报错，不静默', () => {
+  const self = createSelf()
+  assert.throws(() => self.foresee({ kind: 'unknown' }), /预料的种类只能是/)
+  assert.throws(() => self.foresee({ kind: 'feel' }), /预料感受要写是哪一种/)
+  assert.throws(() => self.foresee({ kind: 'want' }), /要写清楚是什么事/)
+})
+
+test('预料自己：挂着的太多就丢掉最早的（maxOpen=8）', () => {
+  const self = createSelf({ now: () => 0 })
+  for (let i = 0; i < 12; i++) self.foresee({ kind: 'tired', hours: 10, yes: true })
+  const open = self.openForesee()
+  assert.ok(open.length <= 8, `挂着的 ${open.length} 不超过 8`)
+})
+
+test('预料自己：猜错的那几回进睡前材料（foreseeEvidence）', () => {
+  const time = { t: 0 }
+  const self = createSelf({ now: () => time.t })
+  self.foresee({ kind: 'tired', hours: 1, yes: true })
+  time.t = 2 * 3600e3
+  self.checkForesee({ tired: () => false })
+  const ev = self.foreseeEvidence(0)
+  assert.equal(ev.length, 1)
+  assert.match(ev[0], /以为「.*会困」，结果不是/)
+})
+
+test('预料自己：进快照、能恢复（重启后准头不丢）', () => {
+  const time = { t: 0 }
+  const self = createSelf({ now: () => time.t })
+  self.foresee({ kind: 'tired', hours: 1, yes: true })
+  time.t = 2 * 3600e3
+  self.checkForesee({ tired: () => true })
+  const snap = self.snapshot()
+  assert.ok(Array.isArray(snap.calib) && snap.calib.length === 1, '快照带准头')
+
+  const restored = createSelf({ now: () => time.t })
+  restored.loadState(JSON.parse(JSON.stringify(self.state())))
+  assert.equal(restored.calibration()[0].hit, 1, '恢复后准头还在')
+})

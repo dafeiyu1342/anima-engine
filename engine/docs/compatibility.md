@@ -26,6 +26,8 @@
 | 灵枢治理语义 | 审批/裁决/审计/自我 | MIT © FuRongJun-1999 | ✅ 必需（核心，逻辑对齐） |
 | Hindsight 思路 | 检索融合/学习参考 | MIT © Vectorize（版权行以上游 LICENSE 为准） | ⚠️ 参考，非必需运行时 |
 | bge-small-zh-v1.5 | 本地嵌入 | 模型自有许可 | ⚠️ 可选（失败退回字面检索） |
+| `@huggingface/transformers` | 跑本地嵌入 | Apache-2.0 | ⚠️ 可选（装上才有语义召回） |
+| `onnxruntime-node` | 推理后端（CPU，包内自带） | MIT | ⚠️ 可选（装它必须带 `ONNXRUNTIME_NODE_INSTALL=skip`，见第七节） |
 
 ---
 
@@ -57,3 +59,36 @@
 - 单实例大脑是"串行调度"（一个时刻处理一件事），不是真并行
 - 预算闸每日 30 次调用上限，重度使用可能排队
 - 情绪/激素数值为参考值，需按实际运行校准
+
+---
+
+## 七、本地嵌入怎么装（bge-small-zh-v1.5）
+
+引擎**本身零第三方依赖**；本地嵌入是可选的加速项，不装也能跑（退回字面 + 关键词检索）。
+
+```bash
+cd <引擎目录>
+ONNXRUNTIME_NODE_INSTALL=skip npm install     # ← 这个环境变量不能省
+```
+
+**为什么要 `ONNXRUNTIME_NODE_INSTALL=skip`**：`onnxruntime-node` 的 postinstall 脚本会去
+GitHub release 拉一份构建清单，本机拿到 **302** 就整个装失败（顺带把 `@huggingface/transformers`
+一起带走）。而它要下的只是 CUDA 那三个 `.so`——**没有 GPU 的人本来就用不上**。包内自带的
+`bin/napi-v6/<平台>/<架构>/` 里已经有 CPU 版 `libonnxruntime.so.1` + `onnxruntime_binding.node`，
+跳过脚本后 `require('onnxruntime-node')` 和真实推理都正常（已实测）。
+
+模型文件（int8，24MB）放 `<数据目录>/models/Xenova/bge-small-zh-v1.5/`：
+
+```
+config.json  tokenizer.json  tokenizer_config.json  special_tokens_map.json  vocab.txt
+quantize_config.json
+onnx/model_int8.onnx
+```
+
+huggingface.co 本机直连会超时，用镜像（实测 0.75s）：
+
+```bash
+curl -sSL https://hf-mirror.com/Xenova/bge-small-zh-v1.5/resolve/main/<文件> -o <目标>
+```
+
+引擎**不联网下模型**（`allowRemoteModels=false`），找不到就当没装，绝不静默去拉。

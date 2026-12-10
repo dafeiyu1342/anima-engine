@@ -78,7 +78,7 @@ const ctx = {
   },
 }
 exports.apply(ctx)
-const t = ctx.locale.bind('animaPanel')
+const t = ctx.locale.bind('lianxiPanel')
 const SettingsBody = slots.find((s) => s.options.key.endsWith('#settings')).component
 
 // ---------- 记录写请求 ----------
@@ -105,7 +105,7 @@ let currentConfig = {
 let secret = { configured: false, masked: null }
 
 globalThis.fetch = async (url, init) => {
-  const path = String(url).replace('/api/anima', '')
+  const path = String(url).replace('/api/lianxi', '')
   const method = init?.method ?? 'GET'
   if (path === '/config' && method === 'GET') {
     return { json: async () => ({ ok: true, config: currentConfig, secret }) }
@@ -195,7 +195,7 @@ async function getHtml() {
 console.log('\n[1] 普通开关')
 writes.length = 0
 const html0 = await getHtml()
-check('初始没有确认框', !html0.includes('data-anima-dialog="confirm"'))
+check('初始没有确认框', !html0.includes('data-lianxi-dialog="confirm"'))
 
 const tree = await getTree()
 const museSwitch = findSwitch(tree, '内循环（自主醒来）')
@@ -218,27 +218,27 @@ await flush()
 check('点开后没有立刻写', writes.length === 0, `写了 ${JSON.stringify(writes)}`)
 
 const html2 = await getHtml()
-check('弹出了确认框', html2.includes('data-anima-dialog="confirm"'), html2.slice(0, 300))
+check('弹出了确认框', html2.includes('data-lianxi-dialog="confirm"'), html2.slice(0, 300))
 check('确认框标题正确', html2.includes('开启持续进化？'))
 check('确认框有警告文案', html2.includes('自我修改代码'),
   html2.match(/lx-dialog-body[^>]*>([^<]*)/)?.[1])
 
 // 点取消
 const tree3 = await getTree()
-const cancelButton = findNode(tree3, (n) => n.props?.['data-anima-confirm'] === 'cancel')
+const cancelButton = findNode(tree3, (n) => n.props?.['data-lianxi-confirm'] === 'cancel')
 check('找到取消按钮', cancelButton !== null)
 cancelButton.props.onClick()
 await flush()
 check('取消后没有写', writes.length === 0, JSON.stringify(writes))
 const htmlAfterCancel = await getHtml()
-check('取消后确认框关了', !htmlAfterCancel.includes('data-anima-dialog="confirm"'))
+check('取消后确认框关了', !htmlAfterCancel.includes('data-lianxi-dialog="confirm"'))
 
 // 再点开，然后确认
 const tree4 = await getTree()
 findSwitch(tree4, '持续进化').props.onClick()
 await flush()
 const tree5 = await getTree()
-const acceptButton = findNode(tree5, (n) => n.props?.['data-anima-confirm'] === 'accept')
+const acceptButton = findNode(tree5, (n) => n.props?.['data-lianxi-confirm'] === 'accept')
 check('找到确认按钮', acceptButton !== null)
 acceptButton.props.onClick()
 await flush()
@@ -255,7 +255,7 @@ findSwitch(tree6, '审批裁决').props.onClick()
 await flush()
 check('关审批裁决没有立刻写', writes.length === 0, JSON.stringify(writes))
 const html3 = await getHtml()
-check('关审批裁决弹了确认框', html3.includes('data-anima-dialog="confirm"'))
+check('关审批裁决弹了确认框', html3.includes('data-lianxi-dialog="confirm"'))
 check('审批裁决警告文案正确', html3.includes('不再经过复核'),
   html3.match(/lx-dialog-body[^>]*>([^<]*)/)?.[1])
 
@@ -266,7 +266,7 @@ findSwitch(tree7, '审计链').props.onClick()
 await flush()
 check('关审计链没有立刻写', writes.length === 0, JSON.stringify(writes))
 const html4 = await getHtml()
-check('关审计链弹了确认框', html4.includes('data-anima-dialog="confirm"'))
+check('关审计链弹了确认框', html4.includes('data-lianxi-dialog="confirm"'))
 check('审计链警告文案正确', html4.includes('无法回溯'),
   html4.match(/lx-dialog-body[^>]*>([^<]*)/)?.[1])
 
@@ -288,13 +288,13 @@ check('关加密不用确认', writes.length === 1 && writes[0].encryptionEnable
 // ---------- [4] 密钥 ----------
 console.log('\n[4] 密钥')
 const tree10 = await getTree()
-const secretInput = findNode(tree10, (n) => n.props?.['data-anima-secret-input'] === true)
+const secretInput = findNode(tree10, (n) => n.props?.['data-lianxi-secret-input'] === true)
 check('找到密钥输入框', secretInput !== null)
 secretInput.props.onChange({ target: { value: 'sk-live-0123456789abcdef' } })
 await flush()
 
 const tree11 = await getTree()
-const submit = findNode(tree11, (n) => n.props?.['data-anima-secret-submit'] === true)
+const submit = findNode(tree11, (n) => n.props?.['data-lianxi-secret-submit'] === true)
 check('找到保存按钮', submit !== null)
 check('有值时按钮可点', submit.props.disabled === false)
 submit.props.onClick()
@@ -305,7 +305,7 @@ check('掩码不含原文', !secret.masked.includes('0123456789'), secret.masked
 
 // 空值时按钮禁用
 const tree12 = await getTree()
-const submitEmpty = findNode(tree12, (n) => n.props?.['data-anima-secret-submit'] === true)
+const submitEmpty = findNode(tree12, (n) => n.props?.['data-lianxi-secret-submit'] === true)
 check('空值时按钮禁用', submitEmpty.props.disabled === true)
 
 // ---------- [5] 数字输入 ----------

@@ -206,3 +206,49 @@ test('情绪状态往返（崩溃恢复）：心境/底色/压着的/在乎/反�
   assert.equal(s2.rumination, 'm1')
   assert.ok(SETPOINT.max > 0)
 })
+
+// ---- 重新唤起的刹车（浸泡测试里发现的校准问题）----
+
+test('重新唤起有上限：只能唤起到「记忆里的强度 × k」，反复想起也不会叠加到超过它', async () => {
+  const { createEmotion } = await import('./emotion.js')
+  const e = createEmotion()
+  for (let i = 0; i < 60; i++) e.reevoke('恐', 0.6, 0.5)          // 走神（弱提取）：最多到 0.3
+  assert.ok(e.snapshot().dims.恐 <= 0.3 + 1e-9, `走神最多唤起到记忆强度的一半：${e.snapshot().dims.恐}`)
+  assert.ok(e.snapshot().dims.恐 > 0.2, '但确实唤起了')
+  for (let i = 0; i < 60; i++) e.reevoke('恐', 0.6, 1)            // 认真想起：最多到 0.6
+  assert.ok(e.snapshot().dims.恐 <= 0.6 + 1e-9, `认真想起最多到记忆强度：${e.snapshot().dims.恐}`)
+  assert.ok(e.snapshot().dims.恐 > 0.5)
+})
+
+test('已经比记忆里更强烈了：想起它不再推高，也不再改心境', async () => {
+  const { createEmotion } = await import('./emotion.js')
+  const e = createEmotion()
+  e.apply({ 恐: 0.25 }); e.apply({ 恐: 0.25 }); e.apply({ 恐: 0.25 })
+  const before = e.snapshot()
+  assert.ok(before.dims.恐 > 0.4)
+  const g = e.reevoke('恐', 0.3, 1)
+  assert.equal(g, 0, '已经超过了：不再推')
+  assert.equal(e.snapshot().dims.恐, before.dims.恐)
+  assert.equal(e.snapshot().mood, before.mood, '没有唤起就没有心境冲击')
+})
+
+test('习惯化倍数 scale：0 = 不唤起，0.5 = 一半；乱传按安全值处理', async () => {
+  const { createEmotion } = await import('./emotion.js')
+  const at = (scale) => { const e = createEmotion(); e.reevoke('恐', 0.8, 1, {}, scale); return e.snapshot().dims.恐 }
+  const full = at(1)
+  assert.ok(full > 0)
+  assert.equal(at(0), 0)
+  assert.ok(Math.abs(at(0.5) - full / 2) < 0.02, `${at(0.5)} vs ${full / 2}`)
+  assert.equal(at(-3), 0, '负数按 0')
+  assert.equal(at(NaN), full, '不是数按 1（不习惯化）')
+  assert.equal(at(undefined), full)
+  const e = createEmotion()
+  for (const v of [NaN, undefined, null, 'x', -1]) assert.doesNotThrow(() => e.reevoke('恐', v, 1), String(v))
+  assert.equal(e.reevoke('不存在的情绪', 0.5, 1), 0)
+})
+
+test('stir 的 max：不传就是原来的行为', async () => {
+  const { createEmotion } = await import('./emotion.js')
+  const a = createEmotion(); a.apply({ 喜: 0.2 })
+  assert.ok(a.snapshot().dims.喜 > 0.15, '普通情绪事件不受上限影响')
+})

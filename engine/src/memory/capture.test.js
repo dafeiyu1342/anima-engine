@@ -49,13 +49,13 @@ test('捕获：前几小时被用过的隧道，候选深度被定下来（labil
 test('标记随时间褪：刚用过的满额，到窗口（3 小时）尽头为零；窗口外的完全不受影响', () => {
   const { clk, tunnel } = rig()
   const fresh = twoLinked(tunnel, T0)
-  tunnel.plant('另一件事：鱼市场', { id: 'c', at: T0 })
-  tunnel.plant('另一件事：鱼摊', { id: 'd', at: T0 })
+  tunnel.plant('另一件事：鱼市场', { id: 'c', at: T0, joinAt: 2 })   // 太像会贴着长（不长隧道）；这里要的是隧道
+  tunnel.plant('另一件事：鱼摊', { id: 'd', at: T0, joinAt: 2 })
   const mid = tunnel.edge('c', 'd')
   mid.labileLength = 2
   mid.tagged = T0 - 1.5 * HOUR                       // 窗口一半
-  tunnel.plant('很久以前：鱼塘', { id: 'e', at: T0 })
-  tunnel.plant('很久以前：鱼钩', { id: 'f', at: T0 })
+  tunnel.plant('很久以前：鱼塘', { id: 'e', at: T0, joinAt: 2 })
+  tunnel.plant('很久以前：鱼钩', { id: 'f', at: T0, joinAt: 2 })
   const old = tunnel.edge('e', 'f')
   old.labileLength = 2
   old.tagged = T0 - 4 * HOUR                         // 窗口外
@@ -141,7 +141,7 @@ test('captured 标记让回放优先（replay 里「被捕获过的」+0.5）', 
 
 // ---------- 接进 brain：要紧事真的会捕获 ----------
 function freshBrain() {
-  const dir = mkdtempSync(join(tmpdir(), 'anima-capture-'))
+  const dir = mkdtempSync(join(tmpdir(), 'lianxi-capture-'))
   return { dir, brain: createBrain({ dataRoot: dir }) }
 }
 

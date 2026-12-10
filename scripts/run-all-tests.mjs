@@ -34,7 +34,16 @@ const add = (name, r, summary) => { results.push({ name, ok: r.status === 0, sum
 { const r = run(process.execPath, ['e2e-verify.mjs'], join(root, 'engine')); add('engine e2e（进程内）', r, out(r).trim().split('\n').pop()) }
 {
   const r = run(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['test', '--silent'], join(root, 'panel'))
+  // 面板套件有三种输出格式，都要认：
+  //   「结果：N 通过，M 失败」（手写 check 的套件）
+  //   「N 通过 / M 失败」（cognition-live）
+  //   node:test 的「ℹ pass N / ℹ fail M」（cognition / work-note / nerve，每个算一个套件）
   const counts = [...out(r).matchAll(/^结果：(\d+) 通过，(\d+) 失败/gm)].map((m) => [Number(m[1]), Number(m[2])])
+  for (const m of out(r).matchAll(/^(\d+) 通过 \/ (\d+) 失败/gm)) counts.push([Number(m[1]), Number(m[2])])
+  const ntPass = [...out(r).matchAll(/^ℹ pass (\d+)/gm)].map((m) => Number(m[1]))
+  const ntFail = [...out(r).matchAll(/^ℹ fail (\d+)/gm)].map((m) => Number(m[1]))
+  // 每个 node:test 套件输出一组 pass/fail；pass 和 fail 各成一行，按出现顺序配对（pass 在前）。
+  for (let i = 0; i < ntPass.length; i++) counts.push([ntPass[i], ntFail[i] ?? 0])
   add('panel（假浏览器）', r, `${counts.length} 个套件，${counts.reduce((a, c) => a + c[0], 0)} 项通过 / ${counts.reduce((a, c) => a + c[1], 0)} 项失败`)
 }
 

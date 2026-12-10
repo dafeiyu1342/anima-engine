@@ -10,9 +10,9 @@ import { boot } from '../index.js'
 import { createBrain } from './brain.js'
 import { createTunnel } from '../memory/tunnel.js'
 
-const root = () => mkdtempSync(join(tmpdir(), 'anima-persist-'))
+const root = () => mkdtempSync(join(tmpdir(), 'lianxi-persist-'))
 
-function grow(brain) {
+async function grow(brain) {
   // 一个有「形状」的大脑：常识长出颞叶、自我认识长出内侧前额叶、巩固搬家留下沉默旧份
   brain.tunnel.plant('我喜欢吃鱼', { id: 'a', emotion: { name: '喜', value: 0.6 } })
   brain.tunnel.plant('鱼汤很好喝', { id: 'b' })
@@ -20,13 +20,13 @@ function grow(brain) {
   brain.tunnel.plant('我是个爱吃鱼的人', { id: 's', kind: 'self', origin: 'self' })
   brain.tunnel.node('a').replays = 3
   brain.tunnel.relocate()
-  brain.receive({ windowId: 'A', payload: '我怕炉子烫' })
+  await brain.receive({ windowId: 'A', payload: '我怕炉子烫' })
   brain.noteReply('抱歉，我弄错了')
   brain.noteAgency('paint', 1, { label: '画画' })
   for (let i = 0; i < 4; i++) brain.emotion.apply({ 悲: 0.25, 忧: 0.25 }, { hold: 0.7 })
 }
 
-test('精神网 state/loadState：节点、隧道、脑区发育、沉默旧份、回放夜数都往返；坏数据不崩', () => {
+test('精神网 state/loadState：节点、隧道、脑区发育、沉默旧份、回放夜数都往返；坏数据不崩', async () => {
   const t = createTunnel()
   t.plant('我喜欢吃鱼', { id: 'a', emotion: { name: '喜', value: 0.5 } })
   t.plant('鱼汤很好喝', { id: 'b' })
@@ -64,10 +64,10 @@ test('精神网 state/loadState：节点、隧道、脑区发育、沉默旧份�
   assert.ok(v.development.regions.hippocampus && v.development.regions.amygdala && v.development.regions.striatum, '天生的原型区一定在')
 })
 
-test('快照 → 全新实例恢复：脑区发育、性格、自我、欲望、情绪、睡眠整理时间都回来', () => {
+test('快照 → 全新实例恢复：脑区发育、性格、自我、欲望、情绪、睡眠整理时间都回来', async () => {
   const dir = root()
   const a = createBrain({ dataRoot: dir })
-  grow(a)
+  await grow(a)
   a.sleep.loadState({ sleptAt: 123456 })
   a.watchdog.snapshot()
   const before = a.status()
@@ -91,14 +91,14 @@ test('快照 → 全新实例恢复：脑区发育、性格、自我、欲望、
   rmSync(dir, { recursive: true, force: true })
 })
 
-test('快照坏了不让启动失败：最新一份被截断 → 退到上一份', () => {
+test('快照坏了不让启动失败：最新一份被截断 → 退到上一份', async () => {
   const dir = root()
   const a = createBrain({ dataRoot: dir })
-  grow(a)
+  await grow(a)
   a.watchdog.snapshot()
   const good = a.watchdog.snapshot()
   const bad = a.watchdog.snapshot()
-  writeFileSync(bad, readFileSync(bad, 'utf8').slice(0, 200))        // 盘满 / 被截断
+  writeFileSync(bad, readFileSync(bad, 'utf8').slice(0, Math.floor(readFileSync(bad, 'utf8').length / 2)))   // 盘满 / 被截断（增量很小，截一半才算截）
   const b = createBrain({ dataRoot: dir })
   const r = b.watchdog.restore()
   assert.equal(r.ok, true, '没有因为一份坏快照失败')
@@ -116,10 +116,10 @@ test('快照坏了不让启动失败：最新一份被截断 → 退到上一份
   rmSync(dir, { recursive: true, force: true })
 })
 
-test('原子写：进程死在写到一半，留下的 .tmp 不会被当成快照；快照按时间顺序命名，连拍不重名', () => {
+test('原子写：进程死在写到一半，留下的 .tmp 不会被当成快照；快照按时间顺序命名，连拍不重名', async () => {
   const dir = root()
   const a = createBrain({ dataRoot: dir })
-  grow(a)
+  await grow(a)
   const files = [a.watchdog.snapshot(), a.watchdog.snapshot(), a.watchdog.snapshot()]
   assert.equal(new Set(files).size, 3, '同一毫秒内连拍也不重名')
   assert.deepEqual([...files].sort(), files, '文件名按先后排序，最新的排最后')
@@ -131,7 +131,12 @@ test('原子写：进程死在写到一半，留下的 .tmp 不会被当成快�
   assert.equal(r.skipped, 0, '.tmp 根本不参与')
   // 只留最近 10 份
   for (let i = 0; i < 14; i++) a.watchdog.snapshot()
-  assert.equal(readdirSync(join(dir, 'snapshots')).filter((f) => f.endsWith('.json')).length, 10)
+  // 只留最近 10 份；增量要靠整份才能恢复，所以它们的基底整份也留着（整份每 20 份才有一份，不会越攒越多）
+  const left = readdirSync(join(dir, 'snapshots')).filter((f) => f.endsWith('.json'))
+  assert.ok(left.length >= 10 && left.length <= 11, `最近 10 份 + 基底：${left.length}`)
+  assert.equal(new Set(left).size, left.length)
+  const c = createBrain({ dataRoot: dir })
+  assert.equal(c.watchdog.restore().ok, true, '修剪之后最新一份仍然能恢复（基底没被剪掉）')
   rmSync(dir, { recursive: true, force: true })
 })
 
@@ -142,7 +147,7 @@ test('boot()：第一次没有快照正常启动；停机落最后一份；再 b
   try {
     assert.equal(first.restored.ok, false, '第一次启动：没有快照')
     assert.equal(first.restored.reason, 'no_snapshots')
-    grow(first.brain)
+    await grow(first.brain)
     first.brain.step()
     first.stop()
     assert.ok(readdirSync(join(dir, 'snapshots')).some((f) => f.endsWith('.json')), '停机落了最后一份快照')
@@ -160,7 +165,7 @@ test('boot()：第一次没有快照正常启动；停机落最后一份；再 b
   }
 })
 
-test('boot()：恢复期间任何异常都不让启动失败（按全新状态启动）', () => {
+test('boot()：恢复期间任何异常都不让启动失败（按全新状态启动）', async () => {
   const dir = root()
   const first = boot({ dataRoot: dir })
   first.stop()
@@ -175,14 +180,14 @@ test('boot()：恢复期间任何异常都不让启动失败（按全新状态�
   }
 })
 
-test('重启后时钟：关着的那段不算醒着（程序关了就是不在场），也不会因恢复崩掉', () => {
+test('重启后时钟：关着的那段不算醒着（程序关了就是不在场），也不会因恢复崩掉', async () => {
   const dir = root()
   const a = createBrain({ dataRoot: dir })
   const snap = a.watchdog.snapshot()
   // 把快照里的「上次心跳」改到 3 小时前，模拟关机 3 小时
-  const data = JSON.parse(readFileSync(snap, 'utf8'))
+  const data = a.watchdog.read(snap.split('/').pop())
   data.clock.last = Date.now() - 3 * 3600e3
-  writeFileSync(snap, JSON.stringify(data))
+  writeFileSync(snap, JSON.stringify(data))      // 按旧版格式（没有 kind，直接是各子系统状态）写回——顺便覆盖旧格式兼容
   const b = createBrain({ dataRoot: dir })
   b.watchdog.restore()
   b.clock.tick()

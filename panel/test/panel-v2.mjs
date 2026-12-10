@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import * as MiniReact from './mini-react.mjs'
 
-const ENGINE_ROOT = process.argv[2] ?? join(import.meta.dirname, '..', '..', 'engine')
+const ENGINE_ROOT = process.argv[2] ?? join(import.meta.dirname, '..', 'engine')
 const PANEL_ROOT = join(import.meta.dirname, '..')
 
 let passed = 0
@@ -21,13 +21,13 @@ function check(name, condition, detail = '') {
 }
 
 // ---------- 真引擎 + 一些真的经历 ----------
-const dataRoot = mkdtempSync(join(tmpdir(), 'anima-v2-'))
+const dataRoot = mkdtempSync(join(tmpdir(), 'lianxi-v2-'))
 const { createBrain } = await import(pathToFileURL(join(ENGINE_ROOT, 'src/core/brain.js')).href)
 const brain = createBrain({ dataRoot })
 
-brain.receive({ windowId: 'A', payload: '我爱你呀，抱抱' })
-brain.receive({ windowId: 'A', payload: '我怕炉子烫' })
-brain.receive({ windowId: 'A', payload: '我怕炉子烫' })
+await brain.receive({ windowId: 'A', payload: '我爱你呀，抱抱' })
+await brain.receive({ windowId: 'A', payload: '我怕炉子烫' })
+await brain.receive({ windowId: 'A', payload: '我怕炉子烫' })
 brain.step(); brain.step(); brain.step()
 brain.tunnel.plant('炉子烫到手好难过', { id: 'sad1', emotion: { name: '悲', value: 0.8 } })
 brain.tunnel.plant('鱼汤很好喝', { id: 'k1', semantic: true })           // 加工出来的常识 → 颞叶长出来
@@ -72,7 +72,7 @@ const ctx = {
 exports.apply(ctx)
 const StatusBody = slots.find((s) => s.options.key.endsWith('#status')).component
 const SettingsBody = slots.find((s) => s.options.key.endsWith('#settings')).component
-const t = ctx.locale.bind('animaPanel')
+const t = ctx.locale.bind('lianxiPanel')
 
 class FakeEventSource {
   static instances = []
@@ -98,10 +98,10 @@ fresh()
 MiniReact.renderToMarkup(StatusBody, { t })
 FakeEventSource.instances[0].fire('message', frame(view))
 let html = MiniReact.renderToMarkup(StatusBody, { t })
-check('渲染完成', html.includes('data-anima-status="ready"'), html.slice(0, 160))
-for (const id of ['regions', 'neuro', 'psyche', 'self']) check(`有「${id}」折叠区块`, html.includes(`data-anima-fold="${id}"`))
+check('渲染完成', html.includes('data-lianxi-status="ready"'), html.slice(0, 160))
+for (const id of ['regions', 'neuro', 'psyche', 'self']) check(`有「${id}」折叠区块`, html.includes(`data-lianxi-fold="${id}"`))
 check('折叠区块用原生 <details>', html.includes('<details'))
-check('脑区区块默认展开', /<details[^>]*data-anima-fold="regions"[^>]*open/.test(html) || /<details[^>]*open[^>]*data-anima-fold="regions"/.test(html))
+check('脑区区块默认展开', /<details[^>]*data-lianxi-fold="regions"[^>]*open/.test(html) || /<details[^>]*open[^>]*data-lianxi-fold="regions"/.test(html))
 
 // 脑区
 for (const name of ['海马', '颞叶', '腹侧视觉区', '杏仁核', '纹状体', '前额叶', '扣带回', '内侧前额叶']) {
@@ -109,10 +109,10 @@ for (const name of ['海马', '颞叶', '腹侧视觉区', '杏仁核', '纹状�
 }
 check('还没长出来的脑区标出来', html.includes('还没长出来'))
 check('杏仁核标「不存内容」', html.includes('不存内容，只打标记'))
-check('发育顺序：长出来的区带序号', /data-anima-development[^>]*>.*1 海马/.test(html), html.match(/data-anima-development.{0,200}/)?.[0])
+check('发育顺序：长出来的区带序号', /data-lianxi-development[^>]*>.*1 海马/.test(html), html.match(/data-lianxi-development.{0,200}/)?.[0])
 check('颞叶因常识长出来了', view.tunnel.regions.find((r) => r.key === 'temporal').developed === true)
 check('内侧前额叶因自我认识长出来了', view.tunnel.regions.find((r) => r.key === 'medial').developed === true)
-check('最活跃的神经元列出', html.includes('data-anima-hot'))
+check('最活跃的神经元列出', html.includes('data-lianxi-hot'))
 check('脑区摘要显示神经元与隧道数', /\d+ 个神经元 · \d+ 条隧道/.test(html))
 
 // 神经化学
@@ -121,30 +121,30 @@ check('激素 2 种', ['皮质醇', '催产素'].every((n) => html.includes(`>${
 
 // 性格
 check('性格区说明没有预设轴', html.includes('没有预设的性格轴'))
-check('在乎的事列出（炉子）', html.includes('data-anima-cares') && html.includes('我怕炉子烫'))
+check('在乎的事列出（炉子）', html.includes('data-lianxi-cares') && html.includes('我怕炉子烫'))
 check('在乎带好受/难受', html.includes('多半让她难受') || html.includes('好受难受都有过'))
-check('习惯列出（道歉 ×3）', html.includes('data-anima-habits') && html.includes('道歉') && html.includes('×3'))
+check('习惯列出（道歉 ×3）', html.includes('data-lianxi-habits') && html.includes('道歉') && html.includes('×3'))
 check('亲近度显示', html.includes('刚认识') || html.includes('有点熟了'))
 
 // 自我
-check('自我区有「她眼里的自己」', html.includes('data-anima-self-prompt') && html.includes('我：'))
-check('能动感：画画 3/4', html.includes('data-anima-agency') && html.includes('画画') && html.includes('3/4'))
-check('不对劲：预想不一样', html.includes('data-anima-conflicts') && html.includes('和预想的不一样'))
-check('知不知道区块在', html.includes('data-anima-know'))
+check('自我区有「她眼里的自己」', html.includes('data-lianxi-self-prompt') && html.includes('我：'))
+check('能动感：画画 3/4', html.includes('data-lianxi-agency') && html.includes('画画') && html.includes('3/4'))
+check('不对劲：预想不一样', html.includes('data-lianxi-conflicts') && html.includes('和预想的不一样'))
+check('知不知道区块在', html.includes('data-lianxi-know'))
 check('新奇感显示', html.includes('新奇感'))
 
 // 浮现与重评
-check('浮现：当下情境/抑制连接/话到嘴边', html.includes('data-anima-recall') && html.includes('当下情境') && html.includes('竞争压住') && html.includes('纠正压住') && html.includes('话到嘴边'))
+check('浮现：当下情境/抑制连接/话到嘴边', html.includes('data-lianxi-recall') && html.includes('当下情境') && html.includes('竞争压住') && html.includes('纠正压住') && html.includes('话到嘴边'))
 check('浮现数字来自引擎', new RegExp(`当下情境 ${view.recall.context}`).test(html), JSON.stringify(view.recall))
 check('性格：换个角度想的本事', html.includes('换个角度想的本事'))
 
 // 心境 / 压着 / 反刍 / 混合 / 欲望
-check('心境条', html.includes('data-anima-bipolar') && html.includes(view.emotion.moodText))
-check('压着没流露的', Object.keys(view.emotion.pent).length > 0 && html.includes('data-anima-pent'))
-check('反刍提示带出那件事', html.includes('data-anima-rumination'))
-check('混合感受', view.emotion.blends.length > 0 ? html.includes('data-anima-blends') : true)
-check('想要的列出', html.includes('data-anima-desires') && view.loop.desires.length > 0 && html.includes(view.loop.desires[0].word))
-check('身体的感觉', html.includes('data-anima-core-affect') && html.includes(view.psyche.coreAffect.text))
+check('心境条', html.includes('data-lianxi-bipolar') && html.includes(view.emotion.moodText))
+check('压着没流露的', Object.keys(view.emotion.pent).length > 0 && html.includes('data-lianxi-pent'))
+check('反刍提示带出那件事', html.includes('data-lianxi-rumination'))
+check('混合感受', view.emotion.blends.length > 0 ? html.includes('data-lianxi-blends') : true)
+check('想要的列出', html.includes('data-lianxi-desires') && view.loop.desires.length > 0 && html.includes(view.loop.desires[0].word))
+check('身体的感觉', html.includes('data-lianxi-core-affect') && html.includes(view.psyche.coreAffect.text))
 
 // ============ [2] 时间与困意 ============
 console.log('\n[2] 时间显示与困意')
@@ -164,25 +164,25 @@ check('0 → 00:00', renderWith({ clock: { ...c, hour: 0 } }).includes('00:00'))
 
 h2 = renderWith({ clock: { ...c, tired: false, pressure: 0.62, sleepiness: 0.62 } })
 check('困意条显示 pressure（0.62），不是布尔 tired', h2.includes('0.62'))
-check('没到困的时候没有「该睡了」', !h2.includes('data-anima-tired'))
+check('没到困的时候没有「该睡了」', !h2.includes('data-lianxi-tired'))
 h2 = renderWith({ clock: { ...c, tired: true, pressure: 1.3 } })
-check('困了：出现「该睡了」', h2.includes('data-anima-tired'))
+check('困了：出现「该睡了」', h2.includes('data-lianxi-tired'))
 check('困意条封顶显示 1.00', h2.includes('1.00'))
 h2 = renderWith({ clock: { ...c, asleep: true } })
-check('睡着了有标记', h2.includes('data-anima-sleep-state="asleep"') && h2.includes('睡着了'))
+check('睡着了有标记', h2.includes('data-lianxi-sleep-state="asleep"') && h2.includes('睡着了'))
 h2 = renderWith({ clock: { ...c, asleep: false } })
-check('醒着有标记', h2.includes('data-anima-sleep-state="awake"'))
+check('醒着有标记', h2.includes('data-lianxi-sleep-state="awake"'))
 h2 = renderWith({ clock: { ...c, debtHours: 3.5, slowHours: 1.2 } })
-check('有欠觉才显示急债/慢债', h2.includes('data-anima-debt') && h2.includes('data-anima-slow-debt'))
+check('有欠觉才显示急债/慢债', h2.includes('data-lianxi-debt') && h2.includes('data-lianxi-slow-debt'))
 h2 = renderWith({ clock: { ...c, debtHours: 0, slowHours: 0 } })
-check('没欠觉不显示', !h2.includes('data-anima-debt') && !h2.includes('data-anima-slow-debt'))
+check('没欠觉不显示', !h2.includes('data-lianxi-debt') && !h2.includes('data-lianxi-slow-debt'))
 h2 = renderWith({ clock: { ...c, strain: 0.4, focus: 0.7 } })
 check('脑力疲劳与注意力', h2.includes('脑力疲劳') && h2.includes('注意力') && h2.includes('0.40') && h2.includes('0.70'))
 
 // 老引擎（没有新字段）也不崩
-h2 = renderWith({ self: undefined, psyche: undefined, neurochem: undefined, tunnel: undefined, notebook: undefined, paintings: undefined, tools: undefined, retention: undefined, emotion: { dims: { 喜: 0.3 } }, loop: { urge: 0.1 }, clock: { hour: 9 } })
-check('老引擎的帧（没有新字段）不崩', h2.includes('data-anima-status="ready"'))
-check('老引擎的帧不显示新折叠区', !h2.includes('data-anima-fold'))
+h2 = renderWith({ self: undefined, psyche: undefined, neurochem: undefined, tunnel: undefined, notebook: undefined, paintings: undefined, tools: undefined, retention: undefined, voice: undefined, model: undefined, emotion: { dims: { 喜: 0.3 } }, loop: { urge: 0.1 }, clock: { hour: 9 } })
+check('老引擎的帧（没有新字段）不崩', h2.includes('data-lianxi-status="ready"'))
+check('老引擎的帧不显示说话方式 / 规则模型这两块', !h2.includes('data-lianxi-voice') && !h2.includes('data-lianxi-model-judge'))
 
 // ============ [3] 共用一条 SSE ============
 console.log('\n[3] 状态页和设置页共用一条 SSE')
@@ -191,9 +191,9 @@ MiniReact.renderToMarkup(StatusBody, { t })
 MiniReact.renderToMarkup(SettingsBody, { t })
 check('两个面板同时挂载只开一条 EventSource', FakeEventSource.instances.length === 1, `实际 ${FakeEventSource.instances.length}`)
 FakeEventSource.instances[0].fire('message', frame(view))
-check('状态页收到帧', MiniReact.renderToMarkup(StatusBody, { t }).includes('data-anima-status="ready"'))
+check('状态页收到帧', MiniReact.renderToMarkup(StatusBody, { t }).includes('data-lianxi-status="ready"'))
 await new Promise((r) => setTimeout(r, 20))
-check('设置页也跟着（共用同一帧）', MiniReact.renderToMarkup(SettingsBody, { t }).includes('data-anima-settings="ready"'))
+check('设置页也跟着（共用同一帧）', MiniReact.renderToMarkup(SettingsBody, { t }).includes('data-lianxi-settings="ready"'))
 check('一条连接服务两个面板，没有额外连接', FakeEventSource.instances.length === 1)
 MiniReact.unmountAll()
 check('全部卸载后连接关闭', FakeEventSource.instances[0].closed === true)
@@ -204,7 +204,7 @@ MiniReact.renderToMarkup(StatusBody, { t })
 FakeEventSource.instances[0].fire('message', frame(view))
 MiniReact.renderToMarkup(StatusBody, { t })
 const settingsHtml = (() => { MiniReact.renderToMarkup(SettingsBody, { t }); return MiniReact.renderToMarkup(SettingsBody, { t }) })()
-check('后挂载的面板不用等下一次变化就有数据', settingsHtml.includes('data-anima-settings="ready"'), settingsHtml.slice(0, 120))
+check('后挂载的面板不用等下一次变化就有数据', settingsHtml.includes('data-lianxi-settings="ready"'), settingsHtml.slice(0, 120))
 check('后挂载的面板没有另开连接', FakeEventSource.instances.length === 1)
 
 // ============ [4] 变化检测覆盖新字段 ============
@@ -268,7 +268,7 @@ check('真引擎：能动感有了新事 → 推', hasPerceptibleChange(v3, clon
 // ============ [5] 推送帧大小 ============
 console.log('\n[5] 推送帧不随记忆增长')
 const { EngineHost } = await import(pathToFileURL(join(PANEL_ROOT, 'src/engine.js')).href)
-const host = new EngineHost({ engineRoot: ENGINE_ROOT, dataRoot: mkdtempSync(join(tmpdir(), 'anima-v2-host-')) })
+const host = new EngineHost({ engineRoot: ENGINE_ROOT, dataRoot: mkdtempSync(join(tmpdir(), 'lianxi-v2-host-')) })
 await host.start()
 check('引擎宿主加载成功', host.brain !== null, String(host.error))
 const sizeEmpty = JSON.stringify(host.status()).length
@@ -286,5 +286,58 @@ check('神经元计数正确', pushed.tunnel.nodes >= 400)
 host.stop()
 
 rmSync(dataRoot, { recursive: true, force: true })
+
+// ---- 说话方式 + 规则/模型（P2 的两个新字段）----
+console.log('\n[说话方式 / 规则还是模型]')
+const voiceFrame = {
+  ...view,
+  voice: { turns: 42, avg: { length: 23, laugh: 0.6, emoji: 0.02, exclaim: 0.3, particle: 0.45, swear: 0, question: 0.1, polite: 0, tilde: 0.01, ellipsis: 0, english: 0.05 }, style: '话不长，一两句，爱说“哈哈”之类的笑，语气词多', closeness: 0.62, closenessText: '挺熟的' },
+  model: { rules: 120, judge: 0, related: 0, meaning: 0, retell: 0, reframe: 0, connected: false },
+}
+h2 = renderWith(voiceFrame)
+check('有「说话方式」块', h2.includes('data-lianxi-voice'))
+check('显示听过几句、亲近度和称呼', h2.includes('42') && h2.includes('0.62') && h2.includes('挺熟的'))
+check('显示用户说话的样子', h2.includes('话不长，一两句') && h2.includes('data-lianxi-voice-style'))
+check('特征只列明显的（爱笑 0.60 有，几乎不用表情 0.02 不列）', h2.includes('笑 0.60') && !h2.includes('表情 0.02'))
+check('平均句长显示出来', h2.includes('23 字'))
+check('有「规则还是模型」块', h2.includes('data-lianxi-model-judge'))
+
+
+check('没接模型：说「只有规则」，感受判断显示走规则多少次', h2.includes('只有规则') && h2.includes('规则（120 次）'))
+check('没接模型：提示重评不会写出新看法', h2.includes('重评不会写出新看法'))
+// 本地嵌入：装没装、什么模式、门槛，状态页要看得到
+const embedFrame = { ...view, embed: { ready: true, broken: null, vectors: 42, mode: 'local', floor: 0.55 } }
+h2 = renderWith(embedFrame)
+check('有「本地嵌入」块', h2.includes('data-lianxi-embed-mode') && h2.includes('本地嵌入'))
+check('显示模式和向量条数', h2.includes('42 条向量') && h2.includes('bge-small-zh'))
+check('显示门槛', h2.includes('data-lianxi-embed-floor') && h2.includes('0.55'))
+
+const embedCold = renderWith({ ...view, embed: { ready: false, broken: null, vectors: 0, mode: 'local', floor: 0.55 } })
+check('没加载时说明「装好了还没用上」', embedCold.includes('装好了，还没用上'))
+
+const embedOff = renderWith({ ...view, embed: { ready: false, broken: null, vectors: 0, mode: 'off', floor: 0.55 } })
+check('关掉时说清楚只用字面', embedOff.includes('只用字面'))
+
+const embedBroken = renderWith({ ...view, embed: { ready: false, broken: '模型文件缺失', vectors: 0, mode: 'local', floor: 0.55 } })
+check('加载失败时把原因显示出来', embedBroken.includes('data-lianxi-embed-broken') && embedBroken.includes('模型文件缺失'))
+
+const modelFrame = { ...view, model: { rules: 3, judge: 47, related: 12, meaning: 12, retell: 4, reframe: 2, connected: true }, voice: undefined }
+h2 = renderWith(modelFrame)
+check('接上模型：说「接上模型了」', h2.includes('接上模型了'))
+check('感受判断显示走模型多少次', h2.includes('模型（47 次）'))
+check('联想 / 意思相近 / 复述 / 重评 都有次数', h2.includes('模型（12 次）') && h2.includes('模型（4 次）') && h2.includes('模型（2 次）'))
+check('没有 voice 字段就不显示说话方式', !h2.includes('data-lianxi-voice'))
+
+// 怪数据不崩
+for (const weird of [
+  { voice: {}, model: {} },
+  { voice: { avg: null, turns: 0 }, model: { connected: false } },
+  { voice: { avg: { length: 'x', laugh: null }, style: null }, model: { rules: 'x', judge: null } },
+  { voice: { avg: { length: 5, laugh: 9 } }, model: { related: -1 } },
+]) {
+  const html = renderWith({ ...weird })
+  check(`怪数据不崩：${JSON.stringify(weird).slice(0, 40)}`, html.includes('data-lianxi-status="ready"') && !html.includes('NaN'))
+}
+
 console.log(`\n结果：${passed} 通过，${failed} 失败`)
 process.exit(failed === 0 ? 0 : 1)

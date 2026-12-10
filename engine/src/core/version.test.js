@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 function freshRoot() {
-  return mkdtempSync(join(tmpdir(), 'anima-ver-'))
+  return mkdtempSync(join(tmpdir(), 'lianxi-ver-'))
 }
 
 // 顶层注册 0→1 迁移，供所有测试共享（迁移框架的注册表是模块级的）

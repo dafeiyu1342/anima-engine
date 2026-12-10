@@ -30,3 +30,25 @@ test('本子：list 按 touched 排序（最近改的在前）', () => {
   const list = nb.list()
   assert.equal(list[0].id, b.id, '最近写的应在前')
 })
+
+test('本子：state/loadState 往返，编号只增不回头（删掉的号不复用）', () => {
+  const nb = createNotebook({ now: () => 5 })
+  nb.write('甲'); const b = nb.write('乙'); nb.write('丙')
+  nb.remove(b.id)
+  const saved = JSON.parse(JSON.stringify(nb.state()))
+  const u = createNotebook({ now: () => 9 })
+  assert.equal(u.loadState(saved), true)
+  assert.deepEqual(u.list().map((p) => p.text).sort(), ['丙', '甲'])
+  assert.equal(u.write('丁').id, 'n4', '新编号接着往后，不复用已删的 n2')
+})
+
+test('本子：loadState 遇到坏数据不崩、坏的篇丢掉、上限照守', () => {
+  const nb = createNotebook()
+  assert.equal(nb.loadState(null), false)
+  assert.equal(nb.loadState({ pieces: 'x' }), false)
+  assert.equal(nb.loadState({ pieces: [null, { id: 5, text: 'x' }, { id: 'n1', text: '好的' }, { id: 'n1', text: '重号' }, { id: 'n2' }] }), true)
+  assert.deepEqual(nb.list().map((p) => p.id), ['n1'], '只留下合格且不重号的')
+  const big = Array.from({ length: 300 }, (_, i) => ({ id: `n${i + 1}`, text: 'x' }))
+  nb.loadState({ pieces: big })
+  assert.ok(nb.list().length <= 200, '篇数上限')
+})

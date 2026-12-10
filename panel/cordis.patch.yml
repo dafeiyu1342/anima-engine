@@ -1,15 +1,15 @@
-# 伴侣面板 —— 往 DSH 里插一行插件。
+# 鲢汐面板 —— 往 DSH 里插一行插件。
 #
 # engineRoot / dataRoot 用 !!js 表达式，这样用户改配置走 YAML 里的
 # 环境变量，不用改代码。两个都有默认值：engineRoot 依次找面板包同级的
-# engine/、repo/，最后是 <工作目录>/anima-engine-src；dataRoot 默认 ~/.anima-engine。
+# engine/、repo/，最后是 <工作目录>/lianxi-engine-src；dataRoot 默认 ~/.lianxi-engine。
 #
 # 插件本身不挂 webServer 之外的依赖；webServer 是宿主提供的服务，
 # 通过 ctx.inject 拿到（见 src/index.js）。
 
 - insert:
-    - id: anima-panel
-      name: '@local/anima-panel'
+    - id: lianxi-panel
+      name: '@local/lianxi-panel'
       config:
-        engineRoot: !!js process.env.ANIMA_ENGINE_ROOT || ''
-        dataRoot: !!js process.env.ANIMA_DATA_ROOT || ''
+        engineRoot: !!js process.env.LIANXI_ENGINE_ROOT || ''
+        dataRoot: !!js process.env.LIANXI_DATA_ROOT || ''

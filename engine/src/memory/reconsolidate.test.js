@@ -295,7 +295,7 @@ test('睡眠：offline() 把一轮里开着的改写窗口关掉', () => {
 })
 
 function freshBrain() {
-  const dir = mkdtempSync(join(tmpdir(), 'anima-recon-'))
+  const dir = mkdtempSync(join(tmpdir(), 'lianxi-recon-'))
   return { dir, brain: createBrain({ dataRoot: dir }) }
 }
 

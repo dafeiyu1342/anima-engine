@@ -9,57 +9,158 @@
 
 import { gateWrite } from '../governance/write-gate.js'
 
-export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now, embedder = null } = {}) {
-  // ---- retain：抽碎片 ----
-  // 规则：含「约定/偏好/事实/关系」信号的句子才值得记，纯寒暄不记
-  const WORTHY = [
-    /(?:记住|别忘了|以后|总是|一直|从不|喜欢|讨厌|不想|想要|别给我|我是|我在|我住|我胃|我怕)/,
-    /(?:约定|答应|生日|纪念日|家|孩子|工作|身体|过敏|忌口)/,
-  ]
+/**
+ * 判断一条话值不值得记，以及多值得记。
+ *
+ * 为什么不用关键词表：以前是「命中这几个词就记」，结果是
+ * 「我喜欢吃鱼」记、「我妈下周三做手术」不记（没有词表里的词），
+ * 反过来「我记得你说的」这种纯应答也会被记。关键词不是重要度。
+ *
+ * 这里按几条**可解释的信号**打分（每条都写进 reasons，能说清为什么），
+ * 分数决定去处：够高 → 写；不高不低 → 挂起等人看；太低 → 不记。
+ *
+ * 信号（乘性叠加，最后夹到 0~1）：
+ *   base      0.20  起点
+ *   self      讲自己的事（我/我的/我这儿）       +0.18
+ *   body      身体 / 忌口 / 过敏 / 药（忘了会出事） +0.20
+ *   prefer    偏好 / 讨厌 / 别给我                +0.16
+ *   commit    约定 / 答应 / 别忘了 / 截止          +0.22
+ *   when      有具体时间（周几、几点、几号）        +0.12
+ *   relation  家人 / 朋友 / 同事这种关系           +0.09
+ *   long      说得长（≥15 字，信息量够）           +0.10
+ *   question  纯问句（多半是问我，不是讲他）        ×0.45
+ *   filler    寒暄 / 语气词 / 纯应答               ×0.25
+ */
+export const IMPORTANCE = { write: 0.42, defer: 0.30 }
 
+const SIGNALS = [
+  { key: 'self', re: /(?:^|[，。！？\s])(?:我|咱|俺)(?:的|家|们)?/, add: 0.18, why: '讲的是他自己' },
+  { key: 'body', re: /(?:胃|头疼|头昏|失眠|睡不着|过敏|忌口|吃药|手术|医院|复查|怀孕|病|疼|血压|血糖|打针)/, add: 0.20, why: '身体 / 健康（忘了会出事）' },
+  { key: 'prefer', re: /(?:喜欢|爱吃|爱喝|讨厌|不喜欢|受不了|别给我|不要|最怕|离不开)/, add: 0.16, why: '偏好 / 忌讳' },
+  { key: 'commit', re: /(?:答应|约定|说好|别忘了|记得|截止|deadline|交给我|我来|下周|明天要)/, add: 0.22, why: '约定过的事' },
+  { key: 'when', re: /(?:周[一二三四五六日天]|\d+\s*月\s*\d+|\d+\s*[点号]|今早|今晚|明早|明晚|下周|下个月|月底|生日|纪念日)/, add: 0.12, why: '带具体时间' },
+  { key: 'relation', re: /(?:我妈|我爸|我妈|老婆|老公|孩子|女儿|儿子|同事|朋友|老板|上司|室友)/, add: 0.09, why: '牵涉到身边的人' },
+  { key: 'work', re: /(?:改了个文件|写了个文件|跑了个命令|动了插件|加了定时任务|删了)/, add: 0.25, why: '干活留下的痕迹（改了哪个文件、装了哪个插件）' },
+]
+
+const FILLER = /^(?:嗯+|哦+|啊+|哈+|嘿+|好|好的|好吧|行|可以|收到|在吗|在不在|谢谢|谢了|没事|有趣|哈哈+|笑死|😄|👍|[?？!！。,.\s]){1,6}$/
+const QUESTION_ONLY = /[?？]\s*$/
+
+const clip = (s, n) => (s.length > n ? s.slice(0, n) : s)
+
+export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now, embedder = null } = {}) {
+  // ---- 判断：这条话值不值得记 ----
+  /**
+   * @param {string} text
+   * @returns {{ importance: number, reasons: string[] }}
+   */
+  function judge(text) {
+    const s = String(text || '').trim()
+    const reasons = []
+    if (s.length < 2) return { importance: 0, reasons: ['太短'] }
+
+    let score = 0.20
+    for (const sig of SIGNALS) {
+      if (sig.re.test(s)) {
+        score += sig.add
+        reasons.push(sig.why)
+      }
+    }
+    if (s.length >= 15) {
+      score += 0.10
+      reasons.push('说得够长（信息量够）')
+    }
+    // 重复自己刚刚说过的话 / 一句里的纯问句：不是讲事，压下来
+    if (QUESTION_ONLY.test(s)) {
+      score *= 0.45
+      reasons.push('是问句（多半在问我，不是在讲事）')
+    }
+    if (FILLER.test(s)) {
+      score *= 0.25
+      reasons.push('寒暄 / 语气词')
+    }
+    // 往返夹 0~1
+    score = Math.max(0, Math.min(1, score))
+    return { importance: Math.round(score * 100) / 100, reasons }
+  }
+
+  /** 已经有一模一样的记忆了吗（同一件事不记两遍）。 */
+  function duplicate(s) {
+    try {
+      const rows = memory.list({ limit: 200 }) || []
+      return rows.find((r) => String(r.content || '').trim() === s) || null
+    } catch {
+      return null
+    }
+  }
+
+  // ---- retain：抽碎片 ----
+  /**
+   * @param {string} text
+   * @param {{ windowId?: string|null, origin?: 'user'|'self' }} [opts]
+   * @returns {object|null} 记下了返回节点；不值得记 / 重复了返回 null
+   */
   function retain(text, { windowId = null, origin = 'user' } = {}) {
     const s = String(text || '').trim()
-    if (s.length < 4) return null
-    if (!WORTHY.some((re) => re.test(s))) return null
-    // 碎片进 contextual 层（jot），不治理
-    const r = memory.add({
+    if (s.length < 2) return null
+
+    const v = judge(s)
+    if (v.importance < IMPORTANCE.defer) return null
+    if (duplicate(s)) return null
+
+    // 碎片进 contextual 层（jot）。它属于第 0 层（不治理），
+    // 真正升层是 reflect 干的活——那里过治理闸。
+    // 门槛：重要度够才记。jot 是海马体（第 0 层，不治理），
+    // 真正受审的是 nightly reflect 升知识层那一步（gateWrite）。
+    // 不够重要的当场不记，宁可少记，也不让碎片在没人看得见的地方堆起来。
+    if (v.importance < IMPORTANCE.write) return null
+
+    const node = memory.add({
       layer: 'contextual',
       content: s,
       session: windowId,
-      tags: ['jot', `origin:${origin === 'self' ? 'self' : 'user'}`],
+      importance: v.importance,
+      tags: ['jot', `origin:${origin === 'self' ? 'self' : 'user'}`, ...v.reasons.map((r) => `why:${r}`)],
     })
-    return r
+    audit.record('retain', { nodeId: node.id, payload: { importance: v.importance, reasons: v.reasons } })
+    return { ...node, importance: v.importance, reasons: v.reasons }
   }
 
-  // ---- recall：召回（字面 + 关键词 + 语义融合） ----
+  // ---- recall：召回（字面 200 候选 + 语义全库，两者融合） ----
+  //
+  // 关键区分（用户纠正过）：**建向量覆盖全库，召回才限制条数**。
+  //   - 字面/关键词：候选池限 200（这是「召回」的粗筛，快、兜底）。
+  //   - 语义：near() 从【全库向量】召回，不受 200 限制；不在字面候选里的，用 memory.get 取回来。
+  //   - 建向量不在这里做——retain 后增量建、睡眠整理时全量建（见 brain.buildIndex）。
   async function recall(query, { limit = 5 } = {}) {
     const q = String(query || '').trim()
     if (!q) return []
-    const all = memory.list({ limit: 200 })
-    const scored = all.map((m) => {
+    const literal = memory.list({ limit:200 }) || []
+    const scored = new Map()  // id -> { memory, score }
+    for (const m of literal) {
       const content = String(m.content || '')
       let score = 0
-      // 字面：整句包含
-      if (content.includes(q)) score += 3
-      // 关键词：拆成 2 字以上词，命中越多分越高
+      if (content.includes(q)) score += 3          // 整句包含
       const terms = (q.match(/[\u4e00-\u9fa5]{2,}|[A-Za-z0-9_-]{3,}/g) || [])
-      for (const t of terms) {
-        if (content.includes(t)) score += 1
-      }
-      // 越近越相关（时间衰减）
+      for (const t of terms) if (content.includes(t)) score += 1
       const ageDays = (now() - (m.createdAt || 0)) / 86400e3
       const recency = Math.max(0, 1 - ageDays / 90)
-      return { memory: m, score: score * (0.5 + 0.5 * recency) }
-    })
+      scored.set(m.id, { memory: m, score: score * (0.5 + 0.5 * recency) })
+    }
 
-    // 语义召回：模型可用时融合（语义分加权，不影响字面分兜底）
+    // 语义：从全库向量召回，融合（不影响字面分兜底）
     if (embedder) {
       try {
-        const semantic = await embedder.near(all, q)
+        const semantic = await embedder.near(q)      // Map(id → 0~1)，全库
         if (semantic && semantic.size > 0) {
-          for (const item of scored) {
-            const semScore = semantic.get(item.memory.id)
-            if (semScore !== undefined) item.score += semScore * 2  // 语义分权重
+          for (const [id, semScore] of semantic) {
+            if (scored.has(id)) {
+              scored.get(id).score += semScore * 2   // 语义分权重
+            } else {
+              // 语义召回了字面候选之外的历史记忆，取出来补上
+              const m = memory.get(id)
+              if (m) scored.set(id, { memory: m, score: semScore * 2 })
+            }
           }
         }
       } catch {
@@ -67,11 +168,21 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
       }
     }
 
-    return scored
+    return [...scored.values()]
       .filter((x) => x.score > 0)
       .sort((a, b) => b.score - a.score)
       .slice(0, limit)
       .map((x) => ({ id: x.memory.id, content: x.memory.content, score: x.score }))
+  }
+
+  /** 给一批（或全库）记忆建向量。供 retain 增量 / 睡眠全量调用；单条失败不连累整批。 */
+  async function buildIndex(items) {
+    if (!embedder) return 0
+    try {
+      return await embedder.index(items)
+    } catch {
+      return 0
+    }
   }
 
   // ---- reflect：碎片 → 心智模型（过治理闸） ----
@@ -104,7 +215,7 @@ export function createLearn({ memory, audit, writeGate = 'warn', now = Date.now,
     return { reflected: jots.length, node: r.id, patterns }
   }
 
-  return { retain, recall, reflect }
+  return { retain, recall, reflect, buildIndex, judge, IMPORTANCE }
 }
 
 // 粗模式抽取：中文主体 + 述谓（不依赖分词库）

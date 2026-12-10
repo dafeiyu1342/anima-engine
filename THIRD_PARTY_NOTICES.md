@@ -7,7 +7,6 @@ This project's design and several mechanisms derive from the open-source project
 |---|---|---|---|---|
 | [虚穹枢 xuqiongshu](https://github.com/mooxy3/xuqiongshu) | 源墨衍 | MIT | 记忆精神网（神经元/隧道/脑区/巩固搬家）、情绪与神经化学、心境/压抑/反刍、在乎/习惯化、自我模型、身体时钟与困意、欲望、睡眠回放/定型/REM、突触标记与捕获、浮现/竞争抑制/情境、提取即再巩固/复述/重评 | **按其源码逐段对照重写**：原版是 CommonJS，这里是 ESM 重写；常量逐个核对过；少量较长的行与原版相同（多为常量表和通用循环） |
 | [灵枢 lingshu / dsh-memory](https://github.com/FuRongJun-1999/dsh-memory) | FuRongJun-1999 | MIT | 治理型记忆：写闸分层、审批裁决、审计链、遗忘四态、自我层、演化账本、CCG 六要素 | 设计与数据结构对齐，自行实现（存储改用 SQLite） |
-| [Hindsight](https://github.com/vectorize-io/hindsight) | Vectorize（现 Hindsight AI） | MIT | 记忆学习（retain / recall / reflect）、心智模型、检索融合的思路 | 仅借鉴思路，**未包含其代码** |
 | DeepSeek Harness | DeepSeek | — | 运行宿主（面板是它的插件包） | 仅作为运行环境，**未包含其代码** |
 
 ## 上游许可证原文
@@ -63,11 +62,6 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
-
-### Hindsight
-
-按其仓库声明为 MIT 许可（<https://github.com/vectorize-io/hindsight>）。本项目**没有包含它的代码**，只借鉴了思路；它的版权行请以上游仓库的 `LICENSE` 为准，这里不转述，避免写错。
-Licensed under MIT per its repository. No code from it is included here; for the exact copyright line see the upstream `LICENSE`.
 
 ## 说明
 

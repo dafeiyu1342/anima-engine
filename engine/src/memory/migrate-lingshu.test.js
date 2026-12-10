@@ -43,7 +43,7 @@ created_at: 1700000001.0
 
   // self 层正常节点
   writeFileSync(join(root, 'self', 'd.md'), `---
-id: "doc_anima"
+id: "doc_lianxi"
 layer: "self"
 importance: 0.7
 created_at: 1700000002.0
@@ -66,7 +66,7 @@ test('迁移：正常节点迁入、时间缺失跳过、凭据脱敏跳过', ()
   // 层归属：读真实 layer
   const selfNodes = r.memory.list({ layer: 'self' })
   assert.equal(selfNodes.length, 1, 'self 层应有1个')
-  assert.equal(selfNodes[0].id, 'doc_anima')
+  assert.equal(selfNodes[0].id, 'doc_lianxi')
 
   rmSync(src, { recursive: true, force: true })
   rmSync(target, { recursive: true, force: true })

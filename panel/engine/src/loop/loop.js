@@ -1,0 +1,114 @@
+// src/loop/loop.js
+// 内循环 —— 完整闭环（借鉴虚穹枢 musing.js + desire.js + boredom.js 语义）。
+//
+// 闭环：
+//   urge（三输入）→ 概率醒来 → 规则选事做（留 LLM 注入点）→ 累了歇 → 睡眠整理 → 再醒
+//
+// urge 的三输入（对齐虚穹枢 memory.urge 注释）：
+//   - restless：心绪乱/念头多
+//   - promised：答应过用户的事
+//   - desire：  想要什么（欲望）
+// 公式：urge = 1 - (1-restless)(1-promised)(1-desire)
+// 任何一个输入是 1，urge 就是 1（非常想醒来做事）。
+
+import { createDesire } from './desire.js'
+import { createBoredom } from './boredom.js'
+import { dayKey } from '../core/day.js'
+
+const URGE_THRESHOLD = 0.3   // urge 超过这个值，才"有可能"醒来
+const MAX_STEPS = 12         // 一段空闲时间最多做的事（对齐虚穹枢）
+
+export function createLoop({ now = Date.now, random = Math.random, llm = null, timezone = null } = {}) {
+  let restless = 0
+  let promised = 0
+  let resting = false
+  let nextWake = 0
+  let lastMuseDay = ''
+  let museCalls = 0
+  const desire = createDesire({ now })
+  const boredom = createBoredom({ now })
+
+  // 四输入合成 urge：心绪 + 答应的事 + 欲望 + 无聊
+  function urge() {
+    return 1 - (1 - restless) * (1 - promised) * (1 - desire.level()) * (1 - boredom.level())
+  }
+
+  function setRestless(v) { restless = clamp(v, 0, 1) }
+  function setPromised(v) { promised = v ? 1 : 0 }
+
+  // 想做的事：让欲望动起来（opts.wanting 是多巴胺的想要倍率，neurochem.effects().wanting）
+  function want(text, opts) { return desire.want(text, opts) }
+
+  function rest(minutes) {
+    resting = true
+    nextWake = now() + minutes * 60e3
+    return { resting, nextWake }
+  }
+
+  // 醒来之后，用规则选一件要做的事（LLM 接上后走 llm 分支）
+  function chooseAction() {
+    // 优先级：答应过的事 > 被最强的欲望牵着走（机会 = 强度 × drift） > 走神（restless）
+    if (promised > 0) return { type: 'promised', label: '答应过的事' }
+    const d = desire.pulled(random)
+    if (d) return { type: 'desire', label: d.text, desire: d }
+    if (restless > 0.5) return { type: 'muse', label: '心里有事，走神想想' }
+    return { type: 'idle', label: '安静待着' }
+  }
+
+  // 主循环一步：判断要不要醒来、醒来做什么
+  function tick() {
+    // 每日 musing 计数（对齐虚穹枢 noteMuse）
+    const today = dayKey(now(), timezone)
+    if (today !== lastMuseDay) { lastMuseDay = today; museCalls = 0 }
+
+    // 无聊随真实时间走一步（没被抓住就涨）
+    boredom.tick()
+    desire.tick()
+
+    // 休息中：到点了吗？
+    if (resting) {
+      if (now() >= nextWake) {
+        resting = false
+        return { state: 'awake', urge: urge(), action: null, reason: 'wake-up' }
+      }
+      return { state: 'resting', nextWake, urge: urge() }
+    }
+
+    // 醒着：urge 超过阈值 + 概率命中，才"起身做事"
+    if (urge() > URGE_THRESHOLD && random() < urge()) {
+      museCalls++
+      const action = chooseAction()
+      return { state: 'awake', urge: urge(), action, museCalls, reason: 'urge' }
+    }
+
+    return { state: 'awake', urge: urge(), action: null, museCalls, reason: 'idle' }
+  }
+
+  function status() {
+    return {
+      resting, nextWake,
+      urge: urge(), restless, promised,
+      desire: desire.level(),
+      desires: desire.snapshot(),
+      desireState: desire.state(),
+      boredom: boredom.snapshot(),
+      museCalls,
+    }
+  }
+
+  function loadState(s) {
+    if (!s) return status()
+    restless = clamp(Number(s.restless) || 0, 0, 1)
+    promised = s.promised ? 1 : 0
+    resting = !!s.resting
+    if (Number.isFinite(Number(s.nextWake))) nextWake = Number(s.nextWake)
+    if (s.desireState) desire.loadState(s.desireState)
+    return status()
+  }
+
+  return { urge, setRestless, setPromised, want, desire, boredom, rest, tick, status, loadState }
+}
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v))
+}

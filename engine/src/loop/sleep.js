@@ -267,7 +267,7 @@ export function createSleep({ memory, audit, config = {}, tunnel = null, desire 
       const { hops } = tunnel._spread_map(active, { dream: true })
       const far = [...active]
         .filter(([id, v]) => id !== s.id && (hops.get(id) || 0) >= 3 && v >= SLEEP.remReach
-          && tunnel.node(id) && !tunnel.node(id).copyOf && !tunnel.edge(s.id, id))
+          && tunnel.node(id) && !tunnel.node(id).copyOf && !tunnel.edge(s.id, id) && !tunnel.touching(s.id, id))
         .sort((a, b) => b[1] - a[1])[0]
       if (!far) continue
       const t = tunnel._grow(s.id, far[0], 9, 1, 'reach')

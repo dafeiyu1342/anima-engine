@@ -1,0 +1,188 @@
+// src/cognition.test.js
+// 鲢汐的「此刻」——每轮喂给模型的那段东西。
+//
+// 这一层只做一件事：把「她是谁、现在什么状态、这件事让她想起什么」压成一段话。
+// 它不是人设（人设是静态的，在 persona 里），是从她的记忆和情绪现算出来的。
+//
+// 几条硬规矩：
+//   - 有字数上限，超了截掉最不重要的，绝不把整个记忆库倒进 prompt
+//   - 任何一块拿不到（引擎没接、召回炸了、情绪没算）都跳过，不许整段消失
+//   - 记忆里的话是**她的记忆**，不是用户说的原话，写的时候不能冒充用户
+
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createCognition, LIMITS } from './cognition.js'
+
+// 一个够用的假大脑：只给 buildPrompt 会碰到的几个口子
+function fakeBrain({
+  status = {},
+  recall = () => [],
+  learnRecall = async () => [],
+  memory = 0,
+} = {}) {
+  return {
+    status: () => ({
+      emotion: { dims: { 喜: 0.4, 哀: 0.1, 惧: 0.2 }, mood: { 好受: 0.3, 激动: -0.2 }, coreAffect: { good: 0.3, active: -0.2 } },
+      clock: { hour: 21, asleep: false, focus: 0.6, sleepiness: 0.4 },
+      psyche: { closeness: 0.62, closenessText: '挺熟的', cares: [{ what: '周五的面试', weight: 0.8 }], habits: ['先问一句再动手'] },
+      stage: { items: [{ kind: 'want', text: '想问问今天顺不顺' }] },
+      self: { needs: { contact: 0.7 } },
+      memory,
+      ...status,
+    }),
+    recall: recall,
+    learn: { recall: learnRecall },
+  }
+}
+
+test('cognition：带上她的状态——情绪、亲近、此刻在惦记什么', async () => {
+  const cog = createCognition({ brain: fakeBrain({ memory: 12 }) })
+  const text = await cog.build({ message: '今天好累' })
+  assert.match(text, /鲢汐/, '要自报是她的状态，不是别人的')
+  assert.match(text, /今天好累|累/, '要能看出这是针对这句话的')
+  assert.match(text, /挺熟的/, '亲近度要带出来')
+  assert.match(text, /周五的面试/, '她惦记的事要带出来')
+})
+
+test('cognition：空消息也要能出东西（开场、定时唤醒没有当下这句话）', async () => {
+  const cog = createCognition({ brain: fakeBrain() })
+  const text = await cog.build({ message: '' })
+  assert.ok(typeof text === 'string' && text.length > 0, '没有消息也要给她一份此刻')
+  assert.match(text, /鲢汐/)
+})
+
+test('cognition：把她想起的事带出来，但标明「这是她的记忆」', async () => {
+  const cog = createCognition({
+    brain: fakeBrain({
+      learnRecall: async () => [
+        { id: 'a', content: '用户说胃不好，别给他点辣的', score: 5 },
+        { id: 'b', content: '上周答应陪他去看展', score: 3 },
+      ],
+    }),
+  })
+  const text = await cog.build({ message: '想吃什么' })
+  assert.match(text, /胃不好/, '该带出的记忆要带出来')
+  assert.match(text, /看展/)
+  assert.match(text, /想起|记得|记忆/, '要标清楚这是她想起的事')
+})
+
+test('cognition：记忆条数有上限，多的不带', async () => {
+  const many = Array.from({ length: 40 }, (_, i) => ({ id: 'm' + i, content: '第' + i + '件事', score: 10 - i * 0.1 }))
+  const cog = createCognition({ brain: fakeBrain({ learnRecall: async () => many }) })
+  const text = await cog.build({ message: '随便' })
+  const hits = (text.match(/第\d+件事/g) || [])
+  assert.ok(hits.length > 0, '至少带一条')
+  assert.ok(hits.length <= LIMITS.memories, `最多带 ${LIMITS.memories} 条，实际 ${hits.length}`)
+})
+
+test('cognition：整段有字数上限，超长的记忆会被截断', async () => {
+  const long = Array.from({ length: 6 }, (_, i) => ({ id: 'l' + i, content: '很长的记忆'.repeat(200), score: 1 }))
+  const cog = createCognition({ brain: fakeBrain({ learnRecall: async () => long }) })
+  const text = await cog.build({ message: '随便' })
+  assert.ok(text.length <= LIMITS.total, `整段不超过 ${LIMITS.total} 字，实际 ${text.length}`)
+})
+
+test('cognition：召回炸了 → 状态照样给，不整段消失', async () => {
+  const cog = createCognition({
+    brain: fakeBrain({ learnRecall: async () => { throw new Error('召回坏了') } }),
+  })
+  const text = await cog.build({ message: '在吗' })
+  assert.match(text, /鲢汐/, '召回失败不能把整段弄没')
+  assert.ok(text.length > 10)
+})
+
+test('cognition：大脑都没有（引擎没加载）→ 返回空串，不抛错', async () => {
+  const cog = createCognition({ brain: null })
+  assert.equal(await cog.build({ message: '在吗' }), '', '没引擎就别硬编一段假的')
+})
+
+test('cognition：睡着的时候要说睡着，不能装作醒着聊天', async () => {
+  const cog = createCognition({
+    brain: fakeBrain({ status: { clock: { hour: 3, asleep: true, focus: 0.1, sleepiness: 0.95 } } }),
+  })
+  const text = await cog.build({ message: '睡了吗' })
+  assert.match(text, /睡/, '睡着要说出来')
+})
+
+test('cognition：工作模式关着——放假时不假装有情绪活动', async () => {
+  const cog = createCognition({
+    brain: fakeBrain({ status: { config: { workModeEnabled: true } } }),
+  })
+  const text = await cog.build({ message: '改个 bug' })
+  assert.match(text, /工作|放假|代码/, '工作模式下要说清这是干活的地方，不是闲聊')
+})
+
+test('cognition：同一条消息不重复召回（同一轮里被问两次也只用一次）', async () => {
+  let calls = 0
+  const cog = createCognition({
+    brain: fakeBrain({ learnRecall: async () => { calls++; return [] } }),
+  })
+  await cog.build({ message: '同一句' })
+  await cog.build({ message: '同一句' })
+  assert.equal(calls, 1, '同一句话短时间内只召回一次')
+  await cog.build({ message: '换了一句' })
+  assert.equal(calls, 2, '换了一句话要重新召回')
+})
+
+// ---- 同步版（系统提示词的 section 只能同步） ----
+
+test('cognition.render：同步出状态，不等召回', () => {
+  const cog = createCognition({ brain: fakeBrain({ memory: 5 }) })
+  const text = cog.render({ message: '今天好累' })
+  assert.ok(typeof text === 'string' && text.length > 0, '同步版本要能出东西')
+  assert.match(text, /鲢汐/)
+  assert.match(text, /今天好累/)
+})
+
+test('cognition.prime → render：预取过的记忆，render 直接读到', async () => {
+  const cog = createCognition({
+    brain: fakeBrain({ learnRecall: async () => [{ id: 'a', content: '用户说胃不好', score: 3 }] }),
+  })
+  await cog.prime('想吃什么')
+  assert.match(cog.render({ message: '想吃什么' }), /胃不好/, 'prime 过就该读到记忆')
+})
+
+test('cognition.render：没 prime 过就不带记忆（宁可没有，不编）', () => {
+  const cog = createCognition({
+    brain: fakeBrain({ learnRecall: async () => [{ id: 'a', content: '不该出现', score: 3 }] }),
+  })
+  assert.doesNotMatch(cog.render({ message: '没预取过' }), /不该出现/)
+})
+
+test('cognition.render：缓存的记忆只对同一句话有效（换话题就不能拿旧记忆充数）', async () => {
+  const cog = createCognition({
+    brain: fakeBrain({ learnRecall: async () => [{ id: 'a', content: '关于鱼的记忆', score: 3 }] }),
+  })
+  await cog.prime('鱼')
+  assert.match(cog.render({ message: '鱼' }), /关于鱼的记忆/)
+  assert.doesNotMatch(cog.render({ message: '完全换了件事' }), /关于鱼的记忆/)
+})
+
+test('cognition.prime：召回炸了也不抛（预取是尽力而为）', async () => {
+  const cog = createCognition({ brain: fakeBrain({ learnRecall: async () => { throw new Error('炸') } }) })
+  await cog.prime('随便')
+  assert.match(cog.render({ message: '随便' }), /鲢汐/)
+})
+
+test('cognition.render：引擎没起来 → 空串', () => {
+  assert.equal(createCognition({ brain: null }).render({ message: 'x' }), '')
+})
+
+test('cognition：整段的字数上限对同步版也生效', () => {
+  const huge = fakeBrain({ status: { psyche: { cares: Array.from({ length: 50 }, (_, i) => ({ what: '惦记的事' + i, weight: 0.9 })) } } })
+  const cog = createCognition({ brain: huge })
+  const text = cog.render({ message: 'x' })
+  assert.ok(text.length <= LIMITS.total, `同步版也不超过 ${LIMITS.total}，实际 ${text.length}`)
+})
+
+test('cognition.attach：先建后接——拼好大脑再接上，立刻就能读状态', async () => {
+  const cog = createCognition({ brain: null })
+  assert.equal(cog.render({ message: 'x' }), '', '没接之前是空串')
+  const brain = fakeBrain({ memory: 3 })
+  cog.attach(brain)
+  const text = cog.render({ message: '今天好累' })
+  assert.match(text, /鲢汐/, '接上之后要能读')
+  assert.match(text, /挺熟的/)
+  cog.attach(null)
+  assert.equal(cog.render({ message: 'x' }), '', '摘掉之后回到空串')
+})

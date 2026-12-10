@@ -1,5 +1,5 @@
 // src/engine.js
-// 引擎宿主 —— 在 DSH 进程里把伴侣引擎跑起来，并把它的能力收敛成一份
+// 引擎宿主 —— 在 DSH 进程里把鲢汐跑起来，并把它的能力收敛成一份
 // 「面板可以调用」的窄接口。
 //
 // 分工（刻意不把引擎对象整个交出去）：
@@ -24,20 +24,22 @@ const PACKAGE_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
 
 /**
  * 没有显式配置引擎目录时去哪里找。按顺序，第一个里面有 src/index.js 的就用：
- *   1. 面板包同级的 engine/   —— 本仓库的布局（engine/ 和 panel/ 并列）
- *   2. 面板包同级的 repo/     —— 开发工作区的布局
- *   3. <工作目录>/anima-engine-src —— 旧约定：把引擎拷到 DSH 启动目录下
- * 都没有就回到第 3 项（加载时会给出「引擎目录里没有 src/index.js：<路径>」，路径里能看出找的是哪儿）。
- * 装到 DSH 里后「工作目录」不可控，所以不能只靠第 3 项。
+ *   1. 面板包内的 engine/    —— 对外发布的形态：引擎内嵌在面板包里（panel/engine/），装完即用
+ *   2. 面板包同级的 engine/   —— 本仓库的布局（engine/ 和 panel/ 并列）
+ *   3. 面板包同级的 repo/     —— 开发工作区的布局
+ *   4. <工作目录>/lianxi-engine-src —— 旧约定：把引擎拷到 DSH 启动目录下
+ * 都没有就回到第 4 项（加载时会给出「引擎目录里没有 src/index.js：<路径>」，路径里能看出找的是哪儿）。
+ * 装到 DSH 里后「工作目录」不可控，所以不能只靠第 4 项。
  *
  * @param {{ cwd?: string, packageDir?: string }} [options] packageDir 只给测试用：假装面板装在别处
  * @returns {string}
  */
 export function defaultEngineRoot({ cwd = process.cwd(), packageDir = PACKAGE_DIR } = {}) {
   const candidates = [
+    join(packageDir, 'engine'),
     join(packageDir, '..', 'engine'),
     join(packageDir, '..', 'repo'),
-    join(cwd, 'anima-engine-src'),
+    join(cwd, 'lianxi-engine-src'),
   ]
   return candidates.find((dir) => existsSync(join(dir, ENGINE_ENTRY))) ?? candidates[candidates.length - 1]
 }
@@ -63,6 +65,8 @@ export class EngineHost {
     this.engineModule = null
     /** @type {any} brain 实例；加载成功前为 null。 */
     this.brain = null
+    /** @type {any} 神经路由模块（引擎的 nerve-route.js）；没有就 null（旧引擎）。 */
+    this.nerveRoute = null
     /** @type {Error | null} 加载或运行失败的原因。 */
     this.error = null
     /** @type {NodeJS.Timeout | null} */
@@ -106,6 +110,14 @@ export class EngineHost {
       // 「精确字段合并，绝不整段重写」那条规则的实现处。
       const configUrl = new URL(`file://${join(this.engineRoot, 'src/core/config.js')}`).href
       this.configModule = await import(configUrl)
+
+      // 神经路由（可选，规格 v1.3 G3/G5）：旧引擎没有 nerve-route.js 时跳过，神经接线不启用。
+      try {
+        const routeUrl = new URL(`file://${join(this.engineRoot, 'src/core/nerve-route.js')}`).href
+        this.nerveRoute = await import(routeUrl)
+      } catch {
+        this.nerveRoute = null
+      }
     } catch (cause) {
       this.error = cause instanceof Error ? cause : new Error(String(cause))
       this.brain = null
@@ -151,6 +163,7 @@ export class EngineHost {
    */
   saveConfig(patch) {
     if (this.brain === null) throw new Error('引擎未加载')
+    const wasWorkMode = this.brain.config?.workModeEnabled === true
     const write = this.configModule?.saveConfig
     let next
     if (typeof write === 'function') {
@@ -168,15 +181,49 @@ export class EngineHost {
     if (live !== null && typeof live === 'object') {
       for (const key of Object.keys(live)) delete live[key]
       Object.assign(live, next)
-      return live
     }
-    return next
+    // 工作模式联动：开 → 强制入睡（听不到，睡够也不自己醒）；关 → 叫醒恢复普通。
+    if (patch && typeof patch === 'object' && Object.prototype.hasOwnProperty.call(patch, 'workModeEnabled')) {
+      const isWork = (live ?? next)?.workModeEnabled === true
+      if (isWork && !wasWorkMode) void this.brain.goToSleep?.()
+      else if (!isWork && wasWorkMode) this.brain.wakeUp?.()
+    }
+    return live ?? next
   }
 
   /**
-   * 具名密钥（画图 / 搜索）：存引擎的凭据库，不进 config.json、不进推送帧。
-   * 主密钥（name 省略或 'main'）仍走下面那份 secret.key，行为不变。
-   * @param {string} name - 'image' | 'search'。
+   * 小助手的运行状态 + 账本（只读）。旧引擎没有小助手时返回 null。
+   * @param {number} [limit] 账本最近几条。
+   * @returns {any}
+   */
+  assistantView(limit = 12) {
+    if (this.brain === null) return null
+    const a = this.brain.assistant
+    if (!a || typeof a.view !== 'function') return null
+    try { return a.view({ limit }) } catch { return null }
+  }
+
+  /**
+   * 手动入睡 / 叫醒。用户说晚安，她同步睡；用户起来了，她不用再睡。
+   * @param {boolean} [asleep=true] true=入睡（整理完保持睡着）；false=叫醒。
+   * @returns {Promise<any>} 入睡/叫醒后的状态快照。
+   */
+  sleep(asleep = true) {
+    if (this.brain === null) throw new Error('引擎未加载')
+    if (asleep) {
+      const p = typeof this.brain.goToSleep === 'function'
+        ? this.brain.goToSleep()
+        : Promise.resolve(false)
+      return p.then(() => this.status())
+    }
+    if (typeof this.brain.wakeUp === 'function') this.brain.wakeUp()
+    return Promise.resolve(this.status())
+  }
+
+  /**
+   * 具名密钥（主对话 / 画图 / 搜索）：都存引擎的凭据库（meta 表），不进 config.json、不进推送帧。
+   * 模型密钥（secret:main）也从这里读——所以主密钥和画图/搜索走同一条路，不再分叉。
+   * @param {string} name - 'main' | 'image' | 'search'。
    * @returns {{ configured: boolean, masked: string | null }}
    */
   namedSecretState(name) {
@@ -186,7 +233,7 @@ export class EngineHost {
 
   /**
    * 写具名密钥。明文只往里走，出来的是掩码。
-   * @param {string} name - 'image' | 'search'。
+   * @param {string} name - 'main' | 'image' | 'search'。
    * @param {string} value - 明文。
    * @returns {{ configured: boolean, masked: string | null }}
    */
@@ -194,6 +241,11 @@ export class EngineHost {
     if (this.brain === null) throw new Error('引擎未加载')
     return this.brain.saveSecret(name, value)
   }
+
+  // ---- 下面是旧的「主密钥存 secret.key 文件」那套，现已不用 ----
+  // 模型接入后，主密钥统一走凭据库（namedSecretState/writeNamedSecret 的 'main'），
+  // 下面的 secretState / writeSecret / readSecret 是遗留，index.js 不再调用。
+  // 保留是为了不破坏任何仍指向它们的旧代码；新的都别再用。
 
   /**
    * 密钥状态：只回「配没配」和掩码，绝不回显明文。

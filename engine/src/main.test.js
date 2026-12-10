@@ -17,7 +17,7 @@ const waitFor = (fn, ms = 8000) => new Promise((resolve, reject) => {
 })
 
 function launch(dir) {
-  const child = spawn(process.execPath, [ENTRY], { env: { ...process.env, ANIMA_DATA_ROOT: dir }, stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = spawn(process.execPath, [ENTRY], { env: { ...process.env, LIANXI_DATA_ROOT: dir }, stdio: ['ignore', 'pipe', 'pipe'] })
   let out = ''
   child.stdout.on('data', (d) => { out += d })
   child.stderr.on('data', (d) => { out += d })
@@ -26,7 +26,7 @@ function launch(dir) {
 }
 
 test('直接运行：启动后一直跑（不会立刻退出），数据目录被建出来', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'anima-main-'))
+  const dir = mkdtempSync(join(tmpdir(), 'lianxi-main-'))
   const p = launch(dir)
   await waitFor(() => p.output().includes('已启动'))
   await waitFor(() => existsSync(join(dir, 'state.db')))
@@ -38,7 +38,7 @@ test('直接运行：启动后一直跑（不会立刻退出），数据目录�
 })
 
 test('SIGTERM：存最后一份快照后正常退出（退出码 0）；下次启动从快照恢复', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'anima-main-'))
+  const dir = mkdtempSync(join(tmpdir(), 'lianxi-main-'))
   const a = launch(dir)
   await waitFor(() => a.output().includes('已启动'))
   assert.match(a.output(), /没有可恢复的快照/)
@@ -57,9 +57,9 @@ test('SIGTERM：存最后一份快照后正常退出（退出码 0）；下次�
 })
 
 test('被 import 时不会自动启动（面板和测试都靠这点）', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'anima-main-'))
+  const dir = mkdtempSync(join(tmpdir(), 'lianxi-main-'))
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify('file://' + ENTRY)}); console.log('imported')`], {
-    env: { ...process.env, ANIMA_DATA_ROOT: dir }, encoding: 'utf8', timeout: 8000,
+    env: { ...process.env, LIANXI_DATA_ROOT: dir }, encoding: 'utf8', timeout: 8000,
   })
   assert.equal(r.status, 0)
   assert.match(r.stdout, /imported/)

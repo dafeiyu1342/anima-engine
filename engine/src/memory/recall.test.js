@@ -32,7 +32,7 @@ function filler(tunnel, n = 12, at = T0) {
   for (let i = 0; i < n; i++) tunnel.plant(`${words[i % words.length]}今天关门了${i}`, { id: `f${i}`, at })
 }
 
-test('字面起点：话里的词出现在哪些记忆里就点亮它们；没碰到词的不亮', () => {
+test('字面起点：话里的词出现在哪些记忆里就点亮它们；没碰到词的不亮', async () => {
   const { tunnel, recall } = rig()
   tunnel.plant('我喜欢吃红烧鱼', { id: 'a' })
   tunnel.plant('她在读一本小说', { id: 'b' })
@@ -42,7 +42,7 @@ test('字面起点：话里的词出现在哪些记忆里就点亮它们；没�
   assert.deepEqual(seedIds(recall, '完全无关的话题啊'), [], '没碰到词就谁也不亮')
 })
 
-test('IDF：只出现在少数记忆里的词分量大，到处都是的泛用词（>35% 的记忆里都有）只剩 0.05', () => {
+test('IDF：只出现在少数记忆里的词分量大，到处都是的泛用词（>35% 的记忆里都有）只剩 0.05', async () => {
   const { tunnel, recall } = rig()
   for (let i = 0; i < 12; i++) tunnel.plant(`今天天气不错第${i}件`, { id: `w${i}` })      // 「今天」到处都是
   tunnel.plant('今天去看了龙猫展览', { id: 'rare' })                                    // 「龙猫」「展览」只此一件
@@ -58,7 +58,7 @@ test('IDF：只出现在少数记忆里的词分量大，到处都是的泛用�
   assert.ok(seedScore(big.recall, '橘猫', 'cat0') > 0.2, '三件事里反复出现的名字，在两百件杂事的大脑里照样点得亮')
 })
 
-test('联想（related）只算弱分量；字面始终是主力：有联想时字面分量打 CONTEXT.literal 折', () => {
+test('联想（related）只算弱分量；字面始终是主力：有联想时字面分量打 CONTEXT.literal 折', async () => {
   const { tunnel, recall } = rig()
   filler(tunnel)
   tunnel.plant('周末去了动物世界玩耍', { id: 'lit' })
@@ -71,7 +71,7 @@ test('联想（related）只算弱分量；字面始终是主力：有联想时�
   assert.ok(seedScore(recall, '动物世界', 'rel', { related: tokenize('猛兽园 老虎') }) > 0, '联想让它亮了')
 })
 
-test('意思相近（meaning：id → 0~1）多一个起点，不削弱字面', () => {
+test('意思相近（meaning：id → 0~1）多一个起点，不削弱字面', async () => {
   const { tunnel, recall } = rig()
   filler(tunnel)
   tunnel.plant('周末去了动物世界玩耍', { id: 'lit' })
@@ -82,7 +82,7 @@ test('意思相近（meaning：id → 0~1）多一个起点，不削弱字面', 
   assert.ok(seedScore(recall, '动物世界', 'sem', { meaning }) > SURFACE.minSeed, '意思相近的也亮了')
 })
 
-test('心境一致性：心情好时开心的事更容易想起，低落时难受的更容易', () => {
+test('心境一致性：心情好时开心的事更容易想起，低落时难受的更容易', async () => {
   // 单个二字组的查询：分数落在 0.3 上下，倍数看得出来（长查询会累加到 min(1,…) 的封顶）
   const happyMood = rig({ moodFit: (tone) => (tone ? (tone.name === '喜' ? 1.3 : 0.7) : 1) })
   const neutral = rig()
@@ -112,7 +112,7 @@ test('心境一致性：心情好时开心的事更容易想起，低落时难�
   assert.ok(Math.abs(seedScore(feeling.recall, '日落', 'joy') - base) < 0.005, '别的情绪不加成')
 })
 
-test('活跃度：越活跃越容易被点亮（VIGOR.seed=0.3）；沉默的旧份不浮现', () => {
+test('活跃度：越活跃越容易被点亮（VIGOR.seed=0.3）；沉默的旧份不浮现', async () => {
   const { clk, tunnel, recall } = rig()
   filler(tunnel)
   tunnel.plant('周末去了动物世界玩耍', { id: 'a' })
@@ -125,7 +125,7 @@ test('活跃度：越活跃越容易被点亮（VIGOR.seed=0.3）；沉默的旧
   assert.equal(seedScore(recall, '动物世界', 'a'), 0, '沉默的旧份不浮现')
 })
 
-test('清晰度：淡了的想得起来的少；没有任何连接的神经元褪得更快', () => {
+test('清晰度：淡了的想得起来的少；没有任何连接的神经元褪得更快', async () => {
   const { clk, tunnel, recall } = rig()
   tunnel.plant('周末去了动物世界玩耍', { id: 'a' })
   tunnel.plant('周末去了植物世界玩耍', { id: 'b' })
@@ -139,7 +139,7 @@ test('清晰度：淡了的想得起来的少；没有任何连接的神经元�
   assert.ok(l < recall.clarity(tunnel.node('a')), '孤零零的褪得快')
 })
 
-test('注意力与累：累了点亮得少；自己的念头勾起的联想比听到别人的话弱（cue）', () => {
+test('注意力与累：累了点亮得少；自己的念头勾起的联想比听到别人的话弱（cue）', async () => {
   const alert = rig({ focus: () => 1 })
   const tired = rig({ focus: () => 0.5 })
   for (const r of [alert, tired]) { filler(r.tunnel); r.tunnel.plant('周末去了动物世界玩耍', { id: 'a' }) }
@@ -148,7 +148,7 @@ test('注意力与累：累了点亮得少；自己的念头勾起的联想比�
   assert.ok(Math.abs(seedScore(alert.recall, '动物世界', 'a', { cue: SURFACE.selfCue }) - a * SURFACE.selfCue) < 0.005)
 })
 
-test('情境：记下时带着当下情境；以后情境越像越容易想起；情境按 30 分钟半衰期漂移', () => {
+test('情境：记下时带着当下情境；以后情境越像越容易想起；情境按 30 分钟半衰期漂移', async () => {
   const { clk, tunnel, recall } = rig()
   filler(tunnel)
   tunnel.plant('在咖啡馆里聊起旅行计划', { id: 'trip' })
@@ -175,7 +175,7 @@ test('情境：记下时带着当下情境；以后情境越像越容易想起�
   assert.equal(recall.ctxIds(many).length, CONTEXT.keep, `最多带 ${CONTEXT.keep} 个`)
 })
 
-test('话到嘴边：差一点没点亮的有点印象却想不起来；过 3~60 分钟自己冒出来，和现在聊什么无关；一天没冒出来就算了', () => {
+test('话到嘴边：差一点没点亮的有点印象却想不起来；过 3~60 分钟自己冒出来，和现在聊什么无关；一天没冒出来就算了', async () => {
   const { clk, tunnel, recall } = rig({ focus: () => 0.5 })    // 累了：恰好差一点
   filler(tunnel)
   tunnel.plant('那家店的招牌菜叫做佛跳墙', { id: 'dish' })
@@ -215,7 +215,7 @@ test('话到嘴边：差一点没点亮的有点印象却想不起来；过 3~60
   void clk; void near; void recall
 })
 
-test('话到嘴边：想起来了就不再卡着；最多留 TIP.max 个', () => {
+test('话到嘴边：想起来了就不再卡着；最多留 TIP.max 个', async () => {
   const { tunnel, recall } = rig()
   for (let i = 0; i < TIP.max + 3; i++) { tunnel.plant(`第${i}件有点印象的事情`, { id: `t${i}` }); recall.addTip(`t${i}`, 'x') }
   assert.equal(recall.tips().length, TIP.max)
@@ -223,7 +223,7 @@ test('话到嘴边：想起来了就不再卡着；最多留 TIP.max 个', () =>
   assert.equal(recall.tips().some((t) => t.id === 't7'), false)
 })
 
-test('去甲肾上腺素：高时强的更强、弱的更弱（选择性增益）；太高了全都变差（倒 U）；低于基线不起作用', () => {
+test('去甲肾上腺素：高时强的更强、弱的更弱（选择性增益）；太高了全都变差（倒 U）；低于基线不起作用', async () => {
   const mk = (level) => {
     const r = rig({ neLevel: () => level })
     return r.recall
@@ -242,7 +242,7 @@ test('去甲肾上腺素：高时强的更强、弱的更弱（选择性增益�
   mk(0.9).neGain(new Map())       // 空的不崩
 })
 
-test('竞争：同一句话同时勾起几件强的、彼此相似的记忆，最亮的压住其余的，并记成一条抑制连接', () => {
+test('竞争：同一句话同时勾起几件强的、彼此相似的记忆，最亮的压住其余的，并记成一条抑制连接', async () => {
   const { tunnel, recall } = rig()
   tunnel.plant('周日在公园里放风筝很开心', { id: 'win' })
   tunnel.plant('周日在公园里放风筝有点累', { id: 'lose' })
@@ -269,10 +269,10 @@ test('竞争：同一句话同时勾起几件强的、彼此相似的记忆，�
   assert.equal(weak.recall.inhibitions().length, 0, `低于 strongAt(${CONTEST.strongAt}) 不算候选`)
 })
 
-test('竞争：走神（learn=false）只读不学；整合过的（连着又短又宽的隧道）不压，反而互相带一把', () => {
+test('竞争：走神（learn=false）只读不学；整合过的（连着又短又宽的隧道）不压，反而互相带一把', async () => {
   const { tunnel, recall } = rig()
   tunnel.plant('周日在公园里放风筝很开心', { id: 'a' })
-  tunnel.plant('周日在公园里放风筝有点累', { id: 'b' })
+  tunnel.plant('周日在公园里放风筝有点累', { id: 'b', joinAt: 2 })   // 要的是隧道（整合过的），不是贴合
   recall.inhibit(new Map([['a', 0.9], ['b', 0.6]]), { learn: false })
   assert.equal(recall.inhibitions().length, 0, '只读不学')
   const t = tunnel.edge('a', 'b')
@@ -285,7 +285,7 @@ test('竞争：走神（learn=false）只读不学；整合过的（连着又短
   assert.equal(recall.inhibitions().length, 0, '不压就不记抑制')
 })
 
-test('消退：被指出弄错之后，补上的那件压住当时弄错的那件；旧的不删，只是被压着；几乎一样的不算错', () => {
+test('消退：被指出弄错之后，补上的那件压住当时弄错的那件；旧的不删，只是被压着；几乎一样的不算错', async () => {
   const { tunnel, recall } = rig()
   tunnel.plant('他的生日是三月十五号', { id: 'old' })
   tunnel.plant('他的生日是三月十八号才对', { id: 'fresh' })
@@ -307,7 +307,7 @@ test('消退：被指出弄错之后，补上的那件压住当时弄错的那�
   assert.ok(recall.inhibitions()[0].strength > CONTEST.correctStart, '用一次强一点（perUse）')
 })
 
-test('消退的抑制比原来的记忆褪得快（20 天半衰期）：很久没再碰，旧说法可能又冒出来；换了情境，压得没那么住（复燃）', () => {
+test('消退的抑制比原来的记忆褪得快（20 天半衰期）：很久没再碰，旧说法可能又冒出来；换了情境，压得没那么住（复燃）', async () => {
   const { clk, tunnel, recall } = rig()
   tunnel.plant('他的生日是三月十五号', { id: 'old' })
   tunnel.plant('他的生日是三月十八号才对', { id: 'fresh' })
@@ -335,7 +335,7 @@ test('消退的抑制比原来的记忆褪得快（20 天半衰期）：很久�
   assert.ok(r2.recall.renewal(x) < 1 && r2.recall.renewal(x) >= 1 - CONTEST.quiet - (CONTEXT.renewal - CONTEST.quiet))
 })
 
-test('surface：端到端——字面点亮 → 扩散 → 想得起内容的算一次回忆（兴奋、进入情境、推迟遗忘）；弱的只升一点活跃度', () => {
+test('surface：端到端——字面点亮 → 扩散 → 想得起内容的算一次回忆（兴奋、进入情境、推迟遗忘）；弱的只升一点活跃度', async () => {
   const { clk, tunnel, recall } = rig()
   filler(tunnel)
   tunnel.plant('在龙猫展览上看到了毛绒玩具', { id: 'hit' })
@@ -363,7 +363,7 @@ test('surface：端到端——字面点亮 → 扩散 → 想得起内容的算
   assert.deepEqual(cold.recall.surface('这句话谁也碰不到的东西啊').items, [], '没碰到就什么都不浮现（没有余温的时候）')
 })
 
-test('上一句的余温：刚聊过的话题还在脑子里（衰减 primedKeep）；自己的念头勾起的联想叠在余温上，不挤掉', () => {
+test('上一句的余温：刚聊过的话题还在脑子里（衰减 primedKeep）；自己的念头勾起的联想叠在余温上，不挤掉', async () => {
   const { tunnel, recall } = rig()
   filler(tunnel)
   tunnel.plant('在龙猫展览上看到了毛绒玩具', { id: 'a' })
@@ -381,7 +381,7 @@ test('上一句的余温：刚聊过的话题还在脑子里（衰减 primedKeep
   assert.ok(after.items.some((i) => i.id === 'a') || after.items.some((i) => i.id === 'b'), '余温叠加着，没被挤掉')
 })
 
-test('状态往返（崩溃恢复）：情境、抑制连接、话到嘴边、余温；引用不存在的节点就丢掉', () => {
+test('状态往返（崩溃恢复）：情境、抑制连接、话到嘴边、余温；引用不存在的节点就丢掉', async () => {
   const { tunnel, recall } = rig()
   tunnel.plant('他的生日是三月十五号', { id: 'old' })
   tunnel.plant('他的生日是三月十八号才对', { id: 'fresh' })
@@ -409,11 +409,11 @@ test('状态往返（崩溃恢复）：情境、抑制连接、话到嘴边、�
 
 // ---------- 接进 brain ----------
 function freshBrain() {
-  const dir = mkdtempSync(join(tmpdir(), 'anima-recall-'))
+  const dir = mkdtempSync(join(tmpdir(), 'lianxi-recall-'))
   return { dir, brain: createBrain({ dataRoot: dir }) }
 }
 
-test('集成：听到一句话 → 相关记忆自己浮上来；想起带情绪的往事，那份情绪被重新唤起', () => {
+test('集成：听到一句话 → 相关记忆自己浮上来；想起带情绪的往事，那份情绪被重新唤起', async () => {
   const { dir, brain } = freshBrain()
   for (let i = 0; i < 12; i++) brain.tunnel.plant(`杂事第${i}号讲的是别的东西啊`, { id: `f${i}` })
   brain.tunnel.plant('去海边看日落真的好漂亮', { id: 'sea', emotion: { name: '喜', value: 0.9 } })
@@ -427,12 +427,12 @@ test('集成：听到一句话 → 相关记忆自己浮上来；想起带情绪
   rmSync(dir, { recursive: true, force: true })
 })
 
-test('集成：receive 就会浮现（听到一句话不用另外调）；记下新事时带着当下情境', () => {
+test('集成：receive 就会浮现（听到一句话不用另外调）；记下新事时带着当下情境', async () => {
   const { dir, brain } = freshBrain()
   for (let i = 0; i < 12; i++) brain.tunnel.plant(`杂事第${i}号讲的是别的东西啊`, { id: `f${i}` })
   brain.tunnel.plant('去海边看日落真的好漂亮', { id: 'sea' })
   const before = brain.tunnel.node('sea').recalls
-  brain.receive({ windowId: 'A', payload: '去海边看日落' })
+  await brain.receive({ windowId: 'A', payload: '去海边看日落' })
   assert.ok(brain.tunnel.node('sea').recalls > before, 'receive 里就浮现了')
   brain.step()
   const planted = brain.tunnel.nodes.find((n) => n.text === '去海边看日落')
@@ -442,7 +442,7 @@ test('集成：receive 就会浮现（听到一句话不用另外调）；记下
   rmSync(dir, { recursive: true, force: true })
 })
 
-test('集成：走神的起点——话到嘴边冒出来 > 话题 > 被欲望牵着走；反刍中接着想；都没有按情绪/清晰度/心境挑', () => {
+test('集成：走神的起点——话到嘴边冒出来 > 话题 > 被欲望牵着走；反刍中接着想；都没有按情绪/清晰度/心境挑', async () => {
   const { dir, brain } = freshBrain()
   for (let i = 0; i < 12; i++) brain.tunnel.plant(`杂事第${i}号讲的是别的东西啊`, { id: `f${i}` })
   brain.tunnel.plant('那家店的招牌菜叫做佛跳墙', { id: 'dish' })
@@ -460,8 +460,8 @@ test('集成：走神的起点——话到嘴边冒出来 > 话题 > 被欲望�
   const pulled = brain.drift({ random: () => 0 })
   assert.ok(pulled.seed.includes('zoo'), '被最强的欲望牵着走')
   // 走神是弱提取：想起时稳定度涨得比 surface 少（k=0.5）
-  const a = createBrain({ dataRoot: mkdtempSync(join(tmpdir(), 'anima-recall-a-')) })
-  const b = createBrain({ dataRoot: mkdtempSync(join(tmpdir(), 'anima-recall-b-')) })
+  const a = createBrain({ dataRoot: mkdtempSync(join(tmpdir(), 'lianxi-recall-a-')) })
+  const b = createBrain({ dataRoot: mkdtempSync(join(tmpdir(), 'lianxi-recall-b-')) })
   for (const x of [a, b]) {
     for (let i = 0; i < 12; i++) x.tunnel.plant(`杂事第${i}号讲的是别的东西啊`, { id: `f${i}` })
     x.tunnel.plant('周末去了动物世界玩耍', { id: 'zoo' })
@@ -474,7 +474,7 @@ test('集成：走神的起点——话到嘴边冒出来 > 话题 > 被欲望�
   rmSync(dir, { recursive: true, force: true })
 })
 
-test('集成：聊到别的话题能打断正在反刍的事；聊的就是那件事就不打断；心里不沉了会自己放下', () => {
+test('集成：聊到别的话题能打断正在反刍的事；聊的就是那件事就不打断；心里不沉了会自己放下', async () => {
   const { dir, brain } = freshBrain()
   brain.tunnel.plant('炉子烫到手了好难过', { id: 'm1', emotion: { name: '悲', value: 0.8 } })
   for (let i = 0; i < 12; i++) brain.tunnel.plant(`杂事第${i}号讲的是别的东西啊`, { id: `f${i}` })
@@ -508,8 +508,8 @@ test('集成：聊到别的话题能打断正在反刍的事；聊的就是那�
   rmSync(dir, { recursive: true, force: true })
 })
 
-test('集成：recaller 状态进快照，重启后恢复（在精神网之后）', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'anima-recall-p-'))
+test('集成：recaller 状态进快照，重启后恢复（在精神网之后）', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lianxi-recall-p-'))
   const a = createBrain({ dataRoot: dir })
   a.tunnel.plant('他的生日是三月十五号', { id: 'old' })
   a.tunnel.plant('他的生日是三月十八号才对', { id: 'fresh' })

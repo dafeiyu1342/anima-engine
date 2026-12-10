@@ -15,7 +15,7 @@ const SCRIPTS = join(import.meta.dirname, '..', 'scripts')
 const HOME_ROOT = '/' + 'ro' + 'ot' + '/'
 
 function repo(version = '1.2.3', over = {}) {
-  const root = mkdtempSync(join(tmpdir(), 'anima-scripts-'))
+  const root = mkdtempSync(join(tmpdir(), 'lianxi-scripts-'))
   mkdirSync(join(root, 'engine')); mkdirSync(join(root, 'panel')); mkdirSync(join(root, 'docs'))
   const pkg = (v) => JSON.stringify({ name: 'x', version: v }, null, 2) + '\n'
   writeFileSync(join(root, 'package.json'), pkg(over.root ?? version))
@@ -97,7 +97,7 @@ test('todayLocal：用本地时区的日期，不是 UTC（本地跨午夜时两
 })
 
 test('敏感信息：密钥、私钥、个人目录、邮箱、内网 IP 都能查出来；干净的通过', () => {
-  const r = mkdtempSync(join(tmpdir(), 'anima-sens-'))
+  const r = mkdtempSync(join(tmpdir(), 'lianxi-sens-'))
   const files = {
     'a.js': "const k = 'sk-" + 'Zq8Lw3Rt6Yu9Io2Pa5Sd8Fg1' + "'\n",
     'b.md': '-----BEGIN ' + 'OPENSSH PRIVATE KEY-----\n',
@@ -116,7 +116,7 @@ test('敏感信息：密钥、私钥、个人目录、邮箱、内网 IP 都能�
 })
 
 test('敏感信息：行尾 sensitive-ok 可放行；跳过 .git 和 node_modules；私有名单通过环境变量接入', () => {
-  const r = mkdtempSync(join(tmpdir(), 'anima-sens2-'))
+  const r = mkdtempSync(join(tmpdir(), 'lianxi-sens2-'))
   mkdirSync(join(r, 'node_modules')); mkdirSync(join(r, '.git'))
   writeFileSync(join(r, 'node_modules/x.js'), `${HOME_ROOT}secret/path\n`)
   writeFileSync(join(r, '.git/config.txt'), `${HOME_ROOT}secret/path\n`)

@@ -5,12 +5,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createBrain } from '../src/core/brain.js'
 
-test('S1：单实例大脑能创建，舞台串行调度', () => {
-  const brain = createBrain({ dataRoot: '/tmp/anima-test-s1' })
+test('S1：单实例大脑能创建，舞台串行调度', async () => {
+  const brain = createBrain({ dataRoot: '/tmp/lianxi-test-s1' })
 
   // 模拟两个窗口同时发消息
-  brain.receive({ windowId: 'A', type: 'window:message', payload: '晚安' })
-  brain.receive({ windowId: 'B', type: 'window:message', payload: '长任务' })
+  await brain.receive({ windowId: 'A', type: 'window:message', payload: '晚安' })
+  await brain.receive({ windowId: 'B', type: 'window:message', payload: '长任务' })
 
   // 舞台串行：一次只处理一件
   const first = brain.step()
@@ -25,12 +25,12 @@ test('S1：单实例大脑能创建，舞台串行调度', () => {
   assert.ok(s.stage.current !== null || s.stage.pending >= 0, '舞台快照应存在')
 })
 
-test('S1：事件总线能跨窗口通知', () => {
-  const brain = createBrain({ dataRoot: '/tmp/anima-test-s1-bus' })
+test('S1：事件总线能跨窗口通知', async () => {
+  const brain = createBrain({ dataRoot: '/tmp/lianxi-test-s1-bus' })
   let heard = null
   brain.bus.on('window:message', ({ windowId, payload }) => {
     heard = { windowId, payload }
   })
-  brain.receive({ windowId: 'A', type: 'window:message', payload: '晚安' })
+  await brain.receive({ windowId: 'A', type: 'window:message', payload: '晚安' })
   assert.deepEqual(heard, { windowId: 'A', payload: '晚安' }, '总线应把事件广播给订阅者')
 })

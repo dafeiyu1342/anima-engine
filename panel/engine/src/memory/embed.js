@@ -1,0 +1,200 @@
+// src/memory/embed.js
+// 本地语义嵌入 —— 适配虚穹枢 embed.js（bge-small-zh-v1.5，int8，纯本地）。
+//
+// 关键设计（对齐昨天定的「先规则后模型，模型超时回退规则」）：
+//   - transformers 没装 / 模型没下载 / 加载失败 → 静默降级，返回 null
+//   - 调用方（recall）拿到 null 就退回字面 + 关键词检索，绝不崩
+//
+// 复用虚穹枢的 int8 量化：向量除以最大绝对值×127 取整 + 记比例 s，
+// 体积是 float32 的 1/4，余弦相似度差不到千分之几。
+
+import { createHash } from 'node:crypto'
+
+export const MEANING = {
+  model: 'Xenova/bge-small-zh-v1.5',
+  // 余弦相似度低于这个算意思不沾边。实测（30 条语料）：相关 top 最低 0.507、无关 top 最高
+  // 0.589，两边有重叠——纯余弦分不开「说的是这件事」和「提到过这件事」，所以门槛定在
+  // 中位偏松（0.55），宁可多亮两件，也不让真正相关的那件被漏掉。可用 options.floor 调。
+  floor: 0.55,
+  top: 6,       // 一句话最多从几件意思相近的记忆开始亮
+  batch: 16,
+  chars: 400,
+  // 查询前缀。**故意留空**：bge-small-zh-v1.5 的公开模型卡没要求加指令前缀，实测加了反而
+  // 把相关/无关的分数拉平（30 条语料上相关 top 均值 0.546、无关 0.429，差距 0.117；
+  // 不加是 0.628 / 0.487，差距 0.141）。留这个字段是为了将来换模型时能一次改掉。
+  query: '',
+}
+
+const hashOf = (text) => createHash('sha1').update(text).digest('hex').slice(0, 16)
+
+// 一套向量的「编码指纹」：换了模型或换了查询/文档模板，指纹就变，旧向量按指纹作废重建。
+// 不这么做的话，新旧两套坐标混在一张表里点积，算出来的分数没有意义，而且不会报错。
+const templateOf = () => `${MEANING.model}|q=${MEANING.query}|d=${MEANING.query}|c=${MEANING.chars}`
+
+function quantize(arr) {
+  let max = 0
+  for (const x of arr) max = Math.max(max, Math.abs(x))
+  const s = max / 127 || 1
+  const q = Int8Array.from(arr, (x) => Math.round(x / s))
+  return { q, s }
+}
+
+function toRow(h, { q, s }) {
+  return { h, q: Buffer.from(q.buffer, q.byteOffset, q.length).toString('base64'), s }
+}
+
+function fromRow(row) {
+  if (!row || typeof row.h !== 'string') return null
+  if (typeof row.q === 'string') {
+    const buf = Buffer.from(row.q, 'base64')
+    return { h: row.h, q: new Int8Array(buf.buffer, buf.byteOffset, buf.length), s: Number(row.s) || 0 }
+  }
+  return null
+}
+
+/**
+ * 模型从哪儿找：只在数据目录下，不联网。
+ *
+ * 之前只设了 `cacheDir`，`localModelPath` 还是包内的 `models/`（默认值），
+ * 于是模型放在 `<root>/models` 也找不到，会报「allowRemoteModels=false 但本地没有」。
+ * 而且本来就 `<path>` 那套数据目录，升级不丢、备份只备一个目录。
+ *
+ * @param {string} root 引擎数据目录
+ * @returns {{ cacheDir: string, localModelPath: string, allowRemoteModels: boolean }}
+ */
+export function modelEnv(root) {
+  const dir = `${root}/models`
+  return { cacheDir: dir, localModelPath: dir, allowRemoteModels: false }
+}
+
+/**
+ * @param {object} options
+ * @param {string} options.root - 数据目录；模型放 `<root>/models/`
+ * @param {() => Promise<any>} [options.load] - 自定义加载器（测试注入）；缺省动态 import transformers
+ * @param {Record<string, any>} [options.vectors] - 已存的向量
+ * @param {(id, row) => Promise<void>} [options.saveVector] - 存向量回调
+ * @param {number|(() => number)} [options.floor] - 语义召回门槛（0~1），缺省用 {@link MEANING.floor}；
+ *   传函数则每次召回现取（配置改了不用重建嵌入器）。坏值退回缺省门槛，不崩。
+ */
+export function createEmbedder({ root, load = null, vectors = {}, saveVector = null, floor = MEANING.floor } = {}) {
+  let extractor = null
+  let loading = null
+  let broken = null
+  const template = templateOf()
+  const store = { vectors: {} }
+  for (const [id, row] of Object.entries(vectors || {})) {
+    const v = fromRow(row)
+    if (v && row.t === template) store.vectors[id] = v
+  }
+
+  async function ready() {
+    if (extractor) return extractor
+    if (broken) return null
+    if (!loading) {
+      loading = (async () => {
+        try {
+          if (load) {
+            extractor = await load()
+          } else {
+            const lib = await import('@huggingface/transformers')
+            Object.assign(lib.env, modelEnv(root))
+            extractor = await lib.pipeline('feature-extraction', MEANING.model, { dtype: 'int8' })
+          }
+          return extractor
+        } catch (err) {
+          broken = err
+          return null
+        }
+      })()
+    }
+    return loading
+  }
+
+  async function embed(texts) {
+    const fe = await ready()
+    if (!fe) return null
+    const out = await fe(texts, { pooling: 'cls', normalize: true })
+    return out.tolist()
+  }
+
+  // 给一批记忆建向量（内容变了会重算）
+  async function index(items) {
+    if (!(await ready())) return 0
+    const todo = items
+      .map((x) => ({ id: x.id, text: String(x.content || '').slice(0, MEANING.chars), h: hashOf(String(x.content || '')) }))
+      .filter((x) => !store.vectors[x.id] || store.vectors[x.id].h !== x.h)
+    for (let i = 0; i < todo.length; i += MEANING.batch) {
+      const part = todo.slice(i, i + MEANING.batch)
+      const vecs = await embed(part.map((x) => x.text))
+      if (!vecs) break
+      for (let k = 0; k < part.length; k++) {
+        const x = part[k]
+        const qv = quantize(vecs[k])
+        store.vectors[x.id] = { h: x.h, ...qv }
+        if (saveVector) await saveVector(x.id, { ...toRow(x.h, qv), t: template })
+      }
+      await new Promise((r) => setImmediate(r))
+    }
+    return todo.length
+  }
+
+  // 门槛现取：配置改了立刻生效；拿不到好值就用缺省门槛
+  function cut() {
+    let f = floor
+    if (typeof f === 'function') {
+      try {
+        f = f()
+      } catch {
+        return MEANING.floor
+      }
+    }
+    // >1 是有意义的：意味着「什么都不亮」（测试和「这一阵先别联想」都用得上）
+    return typeof f === 'number' && Number.isFinite(f) && f > 0 ? f : MEANING.floor
+  }
+
+  // 语义召回：从【全库向量】里算相似度，返回 top N（Map(id → 0~1)）。模型不在返回 null。
+  //
+  // 关键：这里**不收候选参数**。向量覆盖全库（index 建全库），召回才限制条数。
+  // 之前 near(items, text) 拿 items 当候选池，等于把「建库范围」和「召回范围」绑在一起，
+  // 结果向量永远只有最近 200 条。现在分离：index 建全库，near 从全库召回 top N。
+  async function near(text, { limit = MEANING.top } = {}) {
+    const q = String(text || '').trim()
+    if (!q) return null
+    const got = await embed([MEANING.query + q.slice(0, MEANING.chars)])
+    if (!got) return null
+    const qv = got[0]  // 查询向量（float，已归一化）
+    const scored = []
+    for (const [id, row] of Object.entries(store.vectors)) {
+      // 还原 int8 → float，再和查询向量点积（量纲一致）
+      let dot = 0
+      for (let i = 0; i < row.q.length; i++) {
+        dot += (row.q[i] * row.s) * qv[i]
+      }
+      if (dot >= cut()) scored.push([id, (dot - cut()) / (1 - cut())])
+    }
+    scored.sort((a, b) => b[1] - a[1])
+    return new Map(scored.slice(0, limit))
+  }
+
+  // 删掉已经不存在的记忆的向量（记忆被删除/沉寂后，向量表里留着的就该清掉）。
+  function prune(validIds) {
+    const valid = new Set(validIds)
+    let removed = 0
+    for (const id of Object.keys(store.vectors)) {
+      if (!valid.has(id)) { delete store.vectors[id]; removed++ }
+    }
+    return removed
+  }
+
+  function status() {
+    return {
+      ready: !!extractor,
+      broken: broken ? String(broken.message || broken).slice(0, 200) : null,
+      vectors: Object.keys(store.vectors).length,
+    }
+  }
+
+  return { ready, index, near, embed, prune, status }
+}
+
+export { quantize, fromRow, toRow, hashOf }

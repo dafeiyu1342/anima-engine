@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import * as MiniReact from './mini-react.mjs'
 
-const ENGINE_ROOT = process.argv[2] ?? join(import.meta.dirname, '..', '..', 'engine')
+const ENGINE_ROOT = process.argv[2] ?? join(import.meta.dirname, '..', 'engine')
 const PANEL_ROOT = join(import.meta.dirname, '..')
 
 let passed = 0
@@ -39,7 +39,7 @@ function check(name, condition, detail = '') {
 
 // ---------- 1. 真引擎 + 真数据 ----------
 console.log('\n[1] 准备真实数据')
-const dataRoot = mkdtempSync(join(tmpdir(), 'anima-render-'))
+const dataRoot = mkdtempSync(join(tmpdir(), 'lianxi-render-'))
 const engine = await import(pathToFileURL(join(ENGINE_ROOT, 'src/index.js')).href)
 const instance = engine.boot({ dataRoot })
 const brain = instance.brain
@@ -141,27 +141,56 @@ const ctx = {
 
 exports.apply(ctx)
 
-check('注册了 2 个 tab 类型', registeredTabs.length === 2, `实际 ${registeredTabs.length}`)
+check('注册了 3 个 tab 类型（状态 / 设置 / 小助手）', registeredTabs.length === 3, `实际 ${registeredTabs.length}`)
 const kinds = registeredTabs.map((t) => t.kind).sort()
-check('kind 是 status + settings',
-  kinds.join(',') === 'anima-settings,anima-status', kinds.join(','))
-check('两个入口平级（各自一个 guide 条目）',
+check('kind 是 status + settings + assistant',
+  kinds.join(',') === 'lianxi-assistant,lianxi-settings,lianxi-status', kinds.join(','))
+check('几个入口平级（各自一个 guide 条目）',
   registeredTabs.every((t) => Array.isArray(t.guide) && t.guide.length === 1))
-check('两个入口用 extension 档',
+check('几个入口用 extension 档',
   registeredTabs.every((t) => t.priority === 'extension'))
-check('注册了 2 个正文', registeredSlots.length === 2, `实际 ${registeredSlots.length}`)
-check('正文 slot 名正确',
-  registeredSlots.every((s) => s.options.name === 'sidebar.right.pane.tab'))
-check('正文 key 各自对应 tab id',
-  registeredSlots.some((s) => s.options.key.endsWith('#status'))
-  && registeredSlots.some((s) => s.options.key.endsWith('#settings')))
+// 右侧栏正文 3 个 + 左侧导航行 4 个 + 主区页面 4 个 = 11（工作/状态/小助手/设置）
+const rightSlots = registeredSlots.filter((s) => s.options.name === 'sidebar.right.pane.tab')
+const navSlots = registeredSlots.filter((s) => s.options.name === 'sidebar.panellist')
+const mainSlots = registeredSlots.filter((s) => s.options.name === 'main')
+check('注册了 11 个正文（右侧 3 + 左侧导航 4 + 主区 4）', registeredSlots.length === 11, `实际 ${registeredSlots.length}`)
+check('slot 名只有这三种（右侧 3 / 导航 4 / 主区 4）',
+  rightSlots.length === 3 && navSlots.length === 4 && mainSlots.length === 4, `${rightSlots.length}/${navSlots.length}/${mainSlots.length}`)
+check('右侧正文 key 各自对应 tab id',
+  rightSlots.some((s) => s.options.key.endsWith('#status'))
+  && rightSlots.some((s) => s.options.key.endsWith('#settings'))
+  && rightSlots.some((s) => s.options.key.endsWith('#assistant')))
+// 左侧导航：契约是 { id, order, label }，点它框架会 selectPanel(id)
+check('左侧导航有 4 行（工作 / 状态 / 小助手 / 设置）', navSlots.length === 4)
+check('左侧导航每行都有 id / order / label',
+  navSlots.every((s) => typeof s.options.id === 'string' && s.options.id.length > 0 && Number.isFinite(s.options.order) && typeof s.options.label === 'function'))
+check('左侧导航的 id 和主区页面的 key 一一对应（对不上点进去会报 not registered）',
+  navSlots.every((s) => mainSlots.some((m) => m.options.key === s.options.id)))
+check('左侧导航的 label 是中文', navSlots.every((s) => /鲢汐/.test(s.options.label())))
+check('左侧导航排在插件市场之后（order 40~43）', navSlots.every((s) => s.options.order >= 40 && s.options.order <= 43))
+check('左侧导航图标是 svg（跟着主题色）', navSlots.every((s) => {
+  const tree = MiniReact.renderToTree(s.component, { size: 18 })
+  return tree !== null && tree.type === 'svg' && tree.props?.stroke === 'currentColor'
+}))
 check('注册了文案字典', registeredLocales.length === 1)
 check('字典有 zh 和 en', dicts.zh !== undefined && dicts.en !== undefined)
 check('zh 和 en 的 key 集一致',
   Object.keys(dicts.zh).sort().join(',') === Object.keys(dicts.en).sort().join(','),
   `zh ${Object.keys(dicts.zh).length} 个，en ${Object.keys(dicts.en).length} 个`)
 check('注入样式', injectedCss.length > 0)
-check('样式只用主题 token', !/#[0-9a-fA-F]{3,6}/.test(injectedCss), '发现硬编码颜色')
+// 面板自带一套调色板（白色卡片 + 绿色主色），所以不再强制用宿主 token。
+// 改成的契约：颜色只在变量定义处出现（--lx-*），其余一律用 var()；并且面板本身是浅色主题。
+{
+  // 调色板定义处（--lx-x: …;）里的颜色字面量是允许的，其他地方必须走 var()
+  // 脸的灯色用 --face-* 变量（照虚穹枢 face.js），也算「变量定义处」，不算散落颜色。
+  const palette = injectedCss.replace(/--(?:lx|face)-[\w-]+\s*:[^;]+;/g, '')
+  const stray = [...palette.matchAll(/#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)/g)].map((m) => m[0])
+  const decls = [...injectedCss.matchAll(/--lx-[\w-]+\s*:[^;]+;/g)].length
+  check('颜色只出现在变量定义里，其余走 var()', stray.length === 0, stray.slice(0, 5).join('、'))
+  check('调色板是声明出来的（不是散落的字面量）', decls >= 10, String(decls))
+  check('面板是浅色主题（白色 + color-scheme:light）', /color-scheme:light/.test(injectedCss) && /--lx-bg:#f8f9f7/i.test(injectedCss))
+  check('主要颜色都走 var(--lx-*)', (injectedCss.match(/var\(--lx-/g) || []).length > 20, String((injectedCss.match(/var\(--lx-/g) || []).length))
+}
 
 const StatusBody = registeredSlots.find((s) => s.options.key.endsWith('#status'))?.component
 const SettingsBody = registeredSlots.find((s) => s.options.key.endsWith('#settings'))?.component
@@ -173,7 +202,7 @@ console.log('\n[4] 渲染两个面板')
 
 // fetch 假实现：按路径回真引擎的数据。
 globalThis.fetch = async (url) => {
-  const path = String(url).replace('/api/anima', '')
+  const path = String(url).replace('/api/lianxi', '')
   if (path === '/status') {
     return { json: async () => ({ ok: true, status: JSON.parse(JSON.stringify(realStatus)) }) }
   }
@@ -211,12 +240,12 @@ const statusHtml = await renderSettled(StatusBody, { t })
 console.log('      状态面板 HTML 长度:', statusHtml.length)
 
 // 状态面板该有的东西
-check('状态面板有脸', statusHtml.includes('data-anima-face'))
-check('状态面板有情绪条', statusHtml.includes('data-anima-emotions'))
-check('状态面板有身体时钟', statusHtml.includes('data-anima-clock'))
-check('状态面板有内循环', statusHtml.includes('data-anima-loop'))
-check('状态面板有记忆治理', statusHtml.includes('data-anima-memory'))
-check('状态面板渲染完成', statusHtml.includes('data-anima-status="ready"'), statusHtml.slice(0, 300))
+check('状态面板有脸', statusHtml.includes('data-lianxi-face'))
+check('状态面板有情绪条', statusHtml.includes('data-lianxi-emotions'))
+check('状态面板有身体时钟', statusHtml.includes('data-lianxi-clock'))
+check('状态面板有内循环', statusHtml.includes('data-lianxi-loop'))
+check('状态面板有记忆治理', statusHtml.includes('data-lianxi-memory'))
+check('状态面板渲染完成', statusHtml.includes('data-lianxi-status="ready"'), statusHtml.slice(0, 300))
 
 // 情绪：喜 0.2 应该排第一（最高）
 check('主情绪是喜', statusHtml.includes('现在是 喜'),
@@ -234,25 +263,25 @@ const barOrder = [...statusHtml.matchAll(/lx-bar-label">([^<]+)</g)].map((m) => 
 check('情绪条按值降序', barOrder.join(',') === expectedOrder.join(','),
   `实际 ${barOrder.join(',')}，期望 ${expectedOrder.join(',')}`)
 check('三个数字卡片都在',
-  statusHtml.includes('data-anima-card="memory"')
-  && statusHtml.includes('data-anima-card="review"')
-  && statusHtml.includes('data-anima-card="audit"'))
-check('内循环显示清醒', statusHtml.includes('data-anima-loop-state="awake"'))
+  statusHtml.includes('data-lianxi-card="memory"')
+  && statusHtml.includes('data-lianxi-card="review"')
+  && statusHtml.includes('data-lianxi-card="audit"'))
+check('内循环显示清醒', statusHtml.includes('data-lianxi-loop-state="awake"'))
 check('冲动条画出来了', statusHtml.includes('lx-meter'))
 
 // 设置面板
 const settingsHtml = await renderSettled(SettingsBody, { t })
 console.log('      设置面板 HTML 长度:', settingsHtml.length)
-check('设置面板渲染完成', settingsHtml.includes('data-anima-settings="ready"'))
-check('有功能开关组', settingsHtml.includes('data-anima-group="features"'))
-check('有时段组', settingsHtml.includes('data-anima-group="windows"'))
-check('有预算组', settingsHtml.includes('data-anima-group="budget"'))
-check('有治理组', settingsHtml.includes('data-anima-group="governance"'))
-check('有密钥组', settingsHtml.includes('data-anima-group="secret"'))
-check('持续进化标了 danger', settingsHtml.includes('data-anima-switch="danger"'))
+check('设置面板渲染完成', settingsHtml.includes('data-lianxi-settings="ready"'))
+check('有功能开关组', settingsHtml.includes('data-lianxi-group="features"'))
+check('有时段组', settingsHtml.includes('data-lianxi-group="windows"'))
+check('有预算组', settingsHtml.includes('data-lianxi-group="budget"'))
+check('有治理组', settingsHtml.includes('data-lianxi-group="governance"'))
+check('有密钥组', settingsHtml.includes('data-lianxi-group="secret"'))
+check('持续进化标了 danger', settingsHtml.includes('data-lianxi-switch="danger"'))
 check('开关用 role=switch', settingsHtml.includes('role="switch"'))
 check('开关有 aria-checked', settingsHtml.includes('aria-checked="true"'))
-check('密钥显示未配置', settingsHtml.includes('data-anima-secret-state="missing"'))
+check('密钥显示未配置', settingsHtml.includes('data-lianxi-secret-state="missing"'))
 check('密钥输入框是 password', settingsHtml.includes('type="password"'))
 check('没有明文密钥回显', !settingsHtml.includes('sk-'))
 // 两个 NumberRow 各自独立：深度整理时刻和每日上限不能共用一份 state。
@@ -268,10 +297,10 @@ console.log('\n[5] 引擎不可用时')
 MiniReact.resetInstances()
 globalThis.fetch = async () => ({ json: async () => ({ ok: false, reason: 'engine-unavailable' }) })
 const downStatus = await renderSettled(StatusBody, { t })
-check('状态面板不白屏', downStatus.includes('data-anima-status="loading"'))
+check('状态面板不白屏', downStatus.includes('data-lianxi-status="loading"'))
 check('状态面板说明原因', downStatus.includes('引擎未加载'), downStatus.slice(0, 200))
 const downSettings = await renderSettled(SettingsBody, { t })
-check('设置面板不白屏', downSettings.includes('data-anima-settings="loading"'))
+check('设置面板不白屏', downSettings.includes('data-lianxi-settings="loading"'))
 
 // ---------- 6. 卸载清理 ----------
 console.log('\n[6] 卸载')

@@ -1,7 +1,7 @@
 {
-  "name": "anima-engine",
-  "version": "0.2.3",
-  "description": "Anima engine: a single-instance companion brain for DeepSeek Harness (inner loop, emotion, neurochemistry, governed memory). Non-commercial use only.",
+  "name": "lianxi-engine",
+  "version": "1.2.0",
+  "description": "Lianxi (鲢汐): a single-instance companion brain for DeepSeek Harness (inner loop, emotion, neurochemistry, governed memory). Non-commercial use only.",
   "type": "module",
   "main": "src/index.js",
   "license": "SEE LICENSE IN LICENSE",

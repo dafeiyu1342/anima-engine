@@ -14,8 +14,10 @@
  * @param {string|null} [timezone] - IANA 时区名；null/空 = 机器本地（沿用旧行为）
  * @returns {string} 作为分组键的“哪一天”
  */
+import { dateIn } from './tz.js'
+
 export function dayKey(at, timezone = null) {
   if (!timezone) return new Date(at).toDateString()
-  // en-CA 给出 YYYY-MM-DD；固定格式，不受 locale 影响
-  return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(at))
+  // en-CA 给出 YYYY-MM-DD；固定格式，不受 locale 影响（格式化器缓存在 tz.js，不每次新建）
+  return dateIn(at, timezone)
 }

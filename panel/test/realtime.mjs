@@ -13,8 +13,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { EventEmitter } from 'node:events'
+import { invokeJson } from './mock-http.mjs'
 
-const ENGINE_ROOT = process.argv[2] ?? join(import.meta.dirname, '..', '..', 'engine')
+const ENGINE_ROOT = process.argv[2] ?? join(import.meta.dirname, '..', 'engine')
 const PANEL_ROOT = join(import.meta.dirname, '..')
 
 let passed = 0
@@ -185,7 +186,7 @@ check('事件但状态没变 → 不推', pushed2.length === 1, `推了 ${pushed
 
 // ---------- 4. 真引擎 + SSE 路由 ----------
 console.log('\n[4] /events 路由（真引擎）')
-const dataRoot = mkdtempSync(join(tmpdir(), 'anima-sse-'))
+const dataRoot = mkdtempSync(join(tmpdir(), 'lianxi-sse-'))
 
 const { apply } = await import(pathToFileURL(join(PANEL_ROOT, 'src/index.js')).href)
 const routes = new Map()
@@ -198,8 +199,8 @@ const ctx = {
 // 所以这里不去另外 boot —— 要让状态变化，得走插件那个 brain 的入口。
 await apply(ctx, { engineRoot: ENGINE_ROOT, dataRoot })
 
-check('注册了 /events', routes.has('/api/anima/events'))
-const eventsRoute = routes.get('/api/anima/events')
+check('注册了 /events', routes.has('/api/lianxi/events'))
+const eventsRoute = routes.get('/api/lianxi/events')
 check('用 handler（能持有长连接）', typeof eventsRoute.handler === 'function')
 
 /** 假的 res：收集写出来的数据。 */
@@ -259,13 +260,12 @@ check('首帧带配置', firstFrame?.status?.config !== undefined)
 // 让插件那个 brain 的状态真的变：通过它自己的 /config 路由写配置。
 // 配置在指纹里，所以这一定会触发一帧推送。
 const before = res.chunks.length
-const configRoute = routes.get('/api/anima/config')
-const writeResponse = await configRoute.resource(new Request('http://x/api/anima/config', {
+const configRoute = routes.get('/api/lianxi/config')
+const writeBody = (await invokeJson(configRoute, new Request('http://x/api/lianxi/config', {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ patch: { dailyLimit: 77 } }),
-}))
-const writeBody = await writeResponse.json()
+}))).body
 check('配置写进去了', writeBody.config?.dailyLimit === 77, JSON.stringify(writeBody).slice(0, 120))
 
 // 采样是 1 秒一次，等一拍。
@@ -283,8 +283,8 @@ check('新帧标了推送原因', typeof lastFrame?.reason === 'string', lastFra
 // 关掉连接 → 退订
 req.emit('close')
 const countAtClose = res.chunks.length
-const configRoute2 = routes.get('/api/anima/config')
-await configRoute2.resource(new Request('http://x/api/anima/config', {
+const configRoute2 = routes.get('/api/lianxi/config')
+await invokeJson(configRoute2, new Request('http://x/api/lianxi/config', {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ patch: { dailyLimit: 88 } }),
