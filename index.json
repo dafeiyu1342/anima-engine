@@ -66,7 +66,7 @@
           "source": {
             "type": "git",
             "url": "https://github.com/dafeiyu1342/lianxi",
-            "commit": "303b39a",
+            "commit": "303b39ab0b346f32e6a0ad37167aa64094c9a98f",
             "path": "panel"
           },
           "engines": {
