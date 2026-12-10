@@ -3,7 +3,7 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createBrain } from './brain.js'
@@ -12,6 +12,10 @@ const asleep = (b) => b.clock.snapshot().asleep
 
 function fresh(opts = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'lianxi-bed-'))
+  // 固定时区：EVENING 是「上海 19:30」这个绝对时刻，circadian 在 19:30 最清醒（byHour[19]≈-0.25）。
+  // 不设时区的话，clock 用机器时区解析这个时刻——CI 跑在 UTC/纽约时它变成凌晨/上午，circadian 变正，
+  // 「睡够了自动醒」就假失败。所以这里显式钉住时区，和 EVENING 的 +08:00 一致。
+  writeFileSync(join(dir, 'config.json'), JSON.stringify({ timezone: 'Asia/Shanghai' }))
   const brain = createBrain({ dataRoot: dir, ...opts })
   return { brain, done: () => rmSync(dir, { recursive: true, force: true }) }
 }

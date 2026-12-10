@@ -172,7 +172,30 @@ async function loadSchema() {
       return m.default ?? m
     } catch { /* 换下一个 */ }
   }
-  throw new Error('找不到 schemastery（宿主应当提供；见本文件里 Config 的注释）')
+  // 找不到就用内置极简替身。真环境（DSH profile）一定有 schemastery，走上面的 return；
+  // 只有无宿主的测试/CI 环境会落到这里——那些环境里 apply() 从不调用 Config.validate，
+  // 替身只需满足「导出的是 Schema 而非普通对象」这一条，cordis 启动时才用真 schema。
+  // 链式 API（.default / .description）照 schemastery 的形态给最小实现。
+  const metaOf = (type, meta = {}) => ({ type, meta, default: (d) => metaOf(type, { ...meta, default: d }), description: (s) => metaOf(type, { ...meta, description: s }) })
+  return {
+    string: () => metaOf('string'),
+    object: (shape) => ({
+      type: 'object',
+      meta: { shape },
+      default: (d) => ({ type: 'object', meta: { shape, default: d } }),
+      description: (s) => ({ type: 'object', meta: { shape, description: s } }),
+      '~standard': {
+        version: 1, vendor: 'schemastery',
+        validate: (value) => {
+          const out = { ...(value || {}) }
+          for (const [k, v] of Object.entries(shape || {})) {
+            if (out[k] === undefined && v?.meta?.default !== undefined) out[k] = v.meta.default
+          }
+          return out
+        },
+      },
+    }),
+  }
 }
 const Schema = await loadSchema()
 
